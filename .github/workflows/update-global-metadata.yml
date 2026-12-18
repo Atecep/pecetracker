@@ -90,7 +90,7 @@ jobs:
           else
             echo "STEAM_LIMIT=8000" >> "$GITHUB_ENV"
             echo "STEAM_REVIEWS_LIMIT=8000" >> "$GITHUB_ENV"
-            echo "HLTB_LIMIT=4000" >> "$GITHUB_ENV"
+            echo "HLTB_LIMIT=1700" >> "$GITHUB_ENV"
           fi
 
       - name: Update global metadata
