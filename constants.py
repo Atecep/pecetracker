@@ -39,7 +39,7 @@ def format_status(status):
             return known.split(" ", 1)[1]
     return str(status)
 
-PAGE_SIZE = 198
+PAGE_SIZE = 150
 GAMES_PER_ROW = 6
 
 # Steam metadata cache/background refresh
