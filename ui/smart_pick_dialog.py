@@ -1,6 +1,6 @@
 import streamlit as st
 
-from constants import SMART_PICK_STATUSES
+from constants import SMART_PICK_STATUSES, format_status
 from smart_pick import smart_pick
 from ui.common import open_game_dialog
 
@@ -23,6 +23,7 @@ def show_smart_pick(df):
         smart_statuses = st.multiselect(
             "Statuses",
             SMART_PICK_STATUSES,
+            format_func=format_status,
             default=[],
             placeholder="All statuses",
             key="smart_pick_statuses"

@@ -6,9 +6,13 @@ from app_logging import get_logger
 
 import streamlit as st
 
+from html import escape as html_escape
+
 from constants import (
     METADATA_STATE_METADATA_UNAVAILABLE,
     STATUSES,
+    STATUS_COLORS,
+    format_status,
 )
 from database import (
     GameDataConflict,
@@ -21,6 +25,7 @@ from protondb_service import analyse_protondb, protondb_url
 from smart_pick import smart_pick
 from ui.common import (
     clear_selected_game,
+    get_cover_fallback,
     get_game_image,
 )
 
@@ -541,50 +546,103 @@ def show_game_details(game, df):
     # =====================================================
 
     image_url = get_game_image(appid)
+    fallback_url = get_cover_fallback(appid, game_name)
+    status_hex = STATUS_COLORS.get(
+        current_status,
+        "#6b7280"
+    )
 
     st.markdown(
         f"""
-        <div style="
+        <style>
+        .slt-dialog-hero-{appid} {{
+            position: relative;
             width: 100%;
-            height: 230px;
+            height: 250px;
             overflow: hidden;
-            border-radius: 8px;
-            margin-bottom: 8px;
-        ">
-            <img
-                src="{image_url}"
-                style="
-                    width: 100%;
-                    height: 100%;
-                    object-fit: cover;
-                    display: block;
-                "
-            >
+            border-radius: 10px;
+            margin-bottom: 10px;
+        }}
+
+        .slt-dialog-hero-{appid} .slt-hero-blur {{
+            position: absolute;
+            inset: 0;
+            background-image: url("{image_url}"), url("{fallback_url}");
+            background-size: cover;
+            background-position: center;
+            filter: blur(22px) brightness(0.45) saturate(1.15);
+            transform: scale(1.12);
+        }}
+
+        .slt-dialog-hero-{appid} .slt-hero-sharp {{
+            position: absolute;
+            inset: 0;
+            background-image: url("{image_url}"), url("{fallback_url}");
+            background-size: contain;
+            background-position: center;
+            background-repeat: no-repeat;
+        }}
+
+        .slt-dialog-hero-{appid} .slt-hero-scrim {{
+            position: absolute;
+            inset: 0;
+            background: linear-gradient(
+                to top,
+                rgba(10, 16, 24, 0.94) 0%,
+                rgba(10, 16, 24, 0.45) 34%,
+                rgba(10, 16, 24, 0) 60%
+            );
+        }}
+
+        .slt-dialog-hero-{appid} .slt-hero-text {{
+            position: absolute;
+            left: 14px;
+            right: 14px;
+            bottom: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.6rem;
+        }}
+
+        .slt-dialog-hero-{appid} .slt-hero-title {{
+            font-size: 1.35rem;
+            font-weight: 700;
+            line-height: 1.15;
+            color: #f2f6fa;
+            text-shadow: 0 1px 8px rgba(0, 0, 0, 0.65);
+            overflow: hidden;
+            display: -webkit-box;
+            -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical;
+        }}
+
+        .slt-dialog-hero-{appid} .slt-hero-status {{
+            flex: none;
+            padding: 0.28rem 0.75rem;
+            border-radius: 999px;
+            border: 1px solid {status_hex};
+            background: rgba(10, 16, 24, 0.55);
+            color: {status_hex};
+            font-size: 0.8rem;
+            font-weight: 700;
+            line-height: 1;
+        }}
+        </style>
+        <div class="slt-dialog-hero-{appid}">
+            <div class="slt-hero-blur"></div>
+            <div class="slt-hero-sharp"></div>
+            <div class="slt-hero-scrim"></div>
+            <div class="slt-hero-text">
+                <div class="slt-hero-title">{html_escape(game_name)}</div>
+                <div class="slt-hero-status">{format_status(current_status)}</div>
+            </div>
         </div>
         """,
         unsafe_allow_html=True
     )
 
-    # =====================================================
-    # TITLE + STATUS
-    # =====================================================
-
-    title_col, status_col = st.columns(
-        [4, 1.3],
-        vertical_alignment="center"
-    )
-
-    with title_col:
-
-        st.subheader(
-            game_name
-        )
-
-    with status_col:
-
-        st.markdown(
-            f"**{current_status}**"
-        )
+    # The title and status badge live inside the hero band above.
 
     # =====================================================
     # METRICS
@@ -946,6 +1004,7 @@ def show_game_details(game, df):
             if current_status in STATUSES
             else 0
         ),
+        format_func=format_status,
         key=f"detail_status_{appid}"
     )
 

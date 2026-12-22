@@ -16,6 +16,29 @@ SMART_PICK_STATUSES = [
     STATUS_PLAYING,
 ]
 
+# Status display colors: Streamlit badge tones and hex accents (charts, CSS).
+STATUS_BADGE_COLORS = {
+    STATUS_UNPLAYED: "orange",
+    STATUS_BACKLOG: "blue",
+    STATUS_PLAYING: "violet",
+    STATUS_FINISHED: "green",
+}
+
+STATUS_COLORS = {
+    STATUS_UNPLAYED: "#FF9800",
+    STATUS_BACKLOG: "#2D8CFF",
+    STATUS_PLAYING: "#A855F7",
+    STATUS_FINISHED: "#7CB342",
+}
+
+
+def format_status(status):
+    """Widget label without the leading emoji dot; stored values keep it."""
+    for known in STATUSES:
+        if status == known:
+            return known.split(" ", 1)[1]
+    return str(status)
+
 PAGE_SIZE = 198
 GAMES_PER_ROW = 6
 

@@ -1,5 +1,6 @@
 from version import REVIEW_SCORE_LABEL
 import altair as alt
+from html import escape as html_escape
 import math
 import pandas as pd
 import streamlit as st
@@ -7,7 +8,9 @@ import streamlit as st
 from database import (
     get_all_game_metadata,
     get_all_hltb_metadata,
+    get_app_state,
     get_metadata_unavailable_appids,
+    set_app_state,
 )
 from metadata_background import request_metadata_recheck
 from constants import (
@@ -15,11 +18,14 @@ from constants import (
     PAGE_SIZE,
     STATUSES,
     STATUS_BACKLOG,
+    STATUS_COLORS,
     STATUS_FINISHED,
     STATUS_PLAYING,
     STATUS_UNPLAYED,
+    format_status,
 )
 from ui.common import (
+    get_cover_fallback,
     get_game_image,
     open_game_dialog,
     save_gallery_status,
@@ -77,6 +83,191 @@ def _selected_statuses_from_chart_state(chart_state):
 def _refresh_library_status_chart():
     """Force the chart to reflect the current status filter."""
     st.session_state.library_status_chart_version += 1
+
+
+def _toggle_status_filter(status):
+    """Badge-pill click: toggle one status filter and resync the chart."""
+    current = list(
+        st.session_state.get(
+            "status_filters",
+            []
+        )
+    )
+    if status in current:
+        current.remove(
+            status
+        )
+    else:
+        current.append(
+            status
+        )
+    st.session_state.status_filters = current
+    st.session_state.library_status_chart_version += 1
+
+
+def _guard_order_selection():
+    """Segmented control allows deselect; keep the last chosen order."""
+    value = st.session_state.get(
+        "library_order"
+    )
+    if value is None:
+        value = st.session_state.get(
+            "library_order_last_good",
+            "Descending",
+        )
+    st.session_state.library_order_last_good = value
+    st.session_state.library_order = value
+
+
+def _guard_view_mode():
+    """Segmented control allows deselect; keep the last chosen view.
+
+    The choice is persisted in app_state so the gallery reopens
+    in the same view on future sessions.
+    """
+    value = st.session_state.get(
+        "library_view_mode"
+    )
+    if value is None:
+        value = st.session_state.get(
+            "library_view_mode_last_good",
+            "Grid",
+        )
+    st.session_state.library_view_mode_last_good = value
+    st.session_state.library_view_mode = value
+    try:
+        set_app_state(
+            "library_view_mode",
+            value
+        )
+    except Exception:
+        # A UI preference must never crash the gallery.
+        pass
+
+
+def _quick_status_selectbox(game):
+    """Compact status selector shared by grid cards and list rows."""
+
+    appid = int(game["AppID"])
+
+    current_status = game["Status"]
+
+    if current_status in STATUSES:
+        current_index = STATUSES.index(
+            current_status
+        )
+    else:
+        current_index = 0
+
+    status_key = (
+        f"gallery_status_{appid}_{current_index}"
+    )
+
+    st.selectbox(
+        "Status",
+        STATUSES,
+        index=current_index,
+        format_func=format_status,
+        key=status_key,
+        label_visibility="collapsed",
+        on_change=save_gallery_status,
+        args=(
+            appid,
+            status_key
+        )
+    )
+
+
+_LIST_CHIP_STYLE = (
+    "background: rgba(255, 255, 255, 0.055);"
+    "border-radius: 6px;"
+    "padding: 1px 8px;"
+    "color: #8fa3b8;"
+    "font-size: 0.75rem;"
+    "white-space: nowrap;"
+)
+
+
+def _list_chip_cell(*chip_texts):
+    """Render chips inside one right-aligned, fixed-width cell.
+
+    Each cell (review, HLTB lengths) has a fixed-width column, so
+    cells of the same kind share their right edge across rows no
+    matter how long the text is. Chips passed together sit side by
+    side inside the same cell.
+    """
+
+    chips = [text for text in chip_texts if text]
+
+    if not chips:
+        return
+
+    spans = "".join(
+        f'<span style="{_LIST_CHIP_STYLE}">'
+        f'{chip}'
+        f'</span>'
+        for chip in chips
+    )
+
+    st.markdown(
+        '<div style="display: flex;'
+        ' gap: 6px; align-items: center;'
+        ' justify-content: flex-end;">'
+        + spans
+        + '</div>',
+        unsafe_allow_html=True
+    )
+
+
+def _rgba(hex_color, alpha):
+    red, green, blue = (
+        int(hex_color[index:index + 2], 16)
+        for index in (1, 3, 5)
+    )
+    return f"rgba({red}, {green}, {blue}, {alpha})"
+
+
+def _status_pill_css(status_data, selected_statuses):
+    """Style each filter pill as a status-colored badge button."""
+    rules = []
+
+    for index, item in enumerate(status_data):
+        color = STATUS_COLORS[item["Filter"]]
+        active = item["Filter"] in selected_statuses
+
+        if active:
+            background = color
+            text = "#0a141f"
+            border = color
+        else:
+            background = _rgba(color, 0.10)
+            text = color
+            border = _rgba(color, 0.40)
+
+        rules.append(
+            f"""
+            .st-key-status_pill_{index} button {{
+                background: {background} !important;
+                border: 1px solid {border} !important;
+                border-radius: 999px !important;
+                padding: 0.18rem 0.75rem !important;
+                min-height: 0 !important;
+                font-size: 0.82rem !important;
+                font-weight: 600 !important;
+            }}
+
+            .st-key-status_pill_{index} button,
+            .st-key-status_pill_{index} button * {{
+                color: {text} !important;
+            }}
+
+            .st-key-status_pill_{index} button:hover {{
+                filter: brightness(1.15);
+            }}
+            """
+        )
+
+    return "<style>" + "".join(rules) + "</style>"
 
 
 def _set_metadata_only_view(enabled):
@@ -266,25 +457,21 @@ def render_library_overview(
             "Status": "Playing",
             "Filter": STATUS_PLAYING,
             "Games": playing_games,
-            "Icon": "🟣",
         },
         {
             "Status": "Backlog",
             "Filter": STATUS_BACKLOG,
             "Games": backlog_games,
-            "Icon": "🔵",
         },
         {
             "Status": "Never played",
             "Filter": STATUS_UNPLAYED,
             "Games": unplayed_games,
-            "Icon": "🟠",
         },
         {
             "Status": "Finished",
             "Filter": STATUS_FINISHED,
             "Games": finished_games,
-            "Icon": "🟢",
         },
     ]
 
@@ -348,17 +535,29 @@ def render_library_overview(
 
     with stats_col:
         st.markdown(
-            '<div style="display:flex; align-items:center; justify-content:center; '
-            'gap:28px; flex-wrap:nowrap; color:#9ca3af; font-size:0.875rem; '
-            'white-space:nowrap;">'
-            + "".join(
-                f"<span>{item['Icon']} {item['Status']}: "
-                f"{item['Games']} · {item['Percentage']:.1f}%</span>"
-                for item in status_data
-            )
-            + "</div>",
+            _status_pill_css(
+                status_data,
+                selected_statuses
+            ),
             unsafe_allow_html=True,
         )
+        with st.container(
+            horizontal=True,
+            gap="small",
+            horizontal_alignment="center",
+            vertical_alignment="center",
+        ):
+            for index, item in enumerate(status_data):
+                st.button(
+                    f"{item['Status']} · {item['Games']}",
+                    key=f"status_pill_{index}",
+                    width="content",
+                    help=(
+                        f"{item['Percentage']:.1f}% of your library"
+                    ),
+                    on_click=_toggle_status_filter,
+                    args=(item["Filter"],),
+                )
 
     chart = (
         alt.Chart(chart_data)
@@ -391,10 +590,10 @@ def render_library_overview(
                         "Finished",
                     ],
                     range=[
-                        "#A855F7",
-                        "#2D8CFF",
-                        "#FF9800",
-                        "#7CB342",
+                        STATUS_COLORS[STATUS_PLAYING],
+                        STATUS_COLORS[STATUS_BACKLOG],
+                        STATUS_COLORS[STATUS_UNPLAYED],
+                        STATUS_COLORS[STATUS_FINISHED],
                     ]
                 ),
                 legend=None
@@ -646,8 +845,15 @@ def render_library(df):
         st.session_state.library_hltb_metadata_only
     )
 
-    search_col, status_col, sort_col, order_col = st.columns(
-        [2.4, 1.6, 1, 1]
+    (
+        search_col,
+        status_col,
+        sort_col,
+        order_col,
+        view_col,
+        pager_col,
+    ) = st.columns(
+        [1.9, 1.35, 1.2, 1.25, 0.8, 1.75]
     )
 
     # -----------------------------------------------------
@@ -661,6 +867,8 @@ def render_library(df):
             placeholder=(
                 "e.g. Borderlands, Resident Evil, Mass Effect..."
             ),
+            label_visibility="collapsed",
+            help="Search the library by game name",
             key="library_search"
         )
 
@@ -673,8 +881,11 @@ def render_library(df):
         status_filters = st.multiselect(
             "Status",
             STATUSES,
+            format_func=format_status,
             key="status_filters",
             placeholder="All statuses",
+            label_visibility="collapsed",
+            help="Filter the gallery by status",
             on_change=_refresh_library_status_chart
         )
 
@@ -744,6 +955,9 @@ def render_library(df):
         sort_by = st.selectbox(
             "Sort by",
             sort_options,
+            format_func=lambda value: f"Sort · {value}",
+            label_visibility="collapsed",
+            help="Sort the gallery by",
             key="library_sort_v2"
         )
 
@@ -753,14 +967,50 @@ def render_library(df):
 
     with order_col:
 
-        order = st.selectbox(
+        order = st.segmented_control(
             "Order",
             [
                 "Descending",
                 "Ascending",
             ],
+            label_visibility="collapsed",
+            help="Sort direction",
+            on_change=_guard_order_selection,
             key="library_order"
         )
+
+    # -----------------------------------------------------
+    # View mode
+    # -----------------------------------------------------
+
+    with view_col:
+
+        if (
+            "library_view_mode"
+            not in st.session_state
+        ):
+            try:
+                stored_view_mode = get_app_state(
+                    "library_view_mode",
+                    "Grid",
+                )
+            except Exception:
+                stored_view_mode = "Grid"
+
+            st.session_state.library_view_mode = (
+                "List"
+                if stored_view_mode == "List"
+                else "Grid"
+            )
+
+        view_mode = st.segmented_control(
+            "View",
+            ["Grid", "List"],
+            label_visibility="collapsed",
+            help="Gallery view: grid or list",
+            on_change=_guard_view_mode,
+            key="library_view_mode"
+        ) or "Grid"
 
     # If the user changes away from the automatic Never played default,
     # do not overwrite that choice when leaving the view.
@@ -1170,18 +1420,67 @@ def render_library(df):
 
     # -------------------------------------------------
     # Results + compact navigation (top)
+    #
+    # In the normal view the pager lives inside the
+    # toolbar row (pager_col, filled here because the
+    # page numbers are only known now). The dedicated
+    # top row remains for the metadata views, which
+    # carry their own controls in that slot.
     # -------------------------------------------------
 
-    _render_gallery_pagination(
-        total_results=total_results,
-        current_page=current_page,
-        total_pages=total_pages,
-        position="top",
-        metadata_only=metadata_only,
-        hltb_metadata_only=hltb_metadata_only,
-        library_df=df,
-        metadata_unavailable_appids=metadata_unavailable_appids,
-    )
+    if metadata_only or hltb_metadata_only:
+
+        _render_gallery_pagination(
+            total_results=total_results,
+            current_page=current_page,
+            total_pages=total_pages,
+            position="top",
+            metadata_only=metadata_only,
+            hltb_metadata_only=hltb_metadata_only,
+            library_df=df,
+            metadata_unavailable_appids=metadata_unavailable_appids,
+        )
+
+    else:
+
+        with pager_col:
+
+            with st.container(
+                horizontal=True,
+                gap="small",
+                horizontal_alignment="right",
+                vertical_alignment="center",
+            ):
+
+                st.markdown(
+                    f'<span style="color: #8fa3b8;'
+                    f'font-size: 0.85rem;'
+                    f'white-space: nowrap;">'
+                    f'{total_results} games found</span>',
+                    unsafe_allow_html=True
+                )
+
+                if st.button(
+                    "←",
+                    disabled=current_page <= 1,
+                    key="toolbar_previous_page"
+                ):
+                    st.session_state.gallery_page -= 1
+                    st.session_state.library_scroll_to_top = True
+                    st.rerun()
+
+                st.markdown(
+                    f"**{current_page} / {total_pages}**"
+                )
+
+                if st.button(
+                    "→",
+                    disabled=current_page >= total_pages,
+                    key="toolbar_next_page"
+                ):
+                    st.session_state.gallery_page += 1
+                    st.session_state.library_scroll_to_top = True
+                    st.rerun()
 
     # -------------------------------------------------
     # Games on this page
@@ -1201,6 +1500,77 @@ def render_library(df):
     ]
 
     # -------------------------------------------------
+    # List-view data chips (reviews + HLTB)
+    # -------------------------------------------------
+
+    list_chips_by_appid = {}
+
+    if view_mode == "List":
+
+        # Read-only SQLite lookups, same caches the sort
+        # options use. They never trigger network requests.
+        metadata_by_appid = get_all_game_metadata()
+        hltb_by_appid = get_all_hltb_metadata()
+
+        for appid in gallery_df["AppID"]:
+
+            appid = int(appid)
+
+            metadata = metadata_by_appid.get(appid)
+            hltb = hltb_by_appid.get(appid)
+
+            positive = (
+                metadata.get("positive_percentage")
+                if metadata
+                else None
+            )
+            total = (
+                metadata.get("total_reviews")
+                if metadata
+                else None
+            )
+
+            review_chip = None
+
+            if (
+                positive is not None
+                and total is not None
+                and total > 0
+            ):
+                review_chip = f"\U0001F44D {positive:.1f}%"
+
+            story_chip = None
+            extras_chip = None
+
+            if (
+                hltb is not None
+                and hltb.get("state") == "matched"
+            ):
+                if hltb.get("main_story") is not None:
+                    story_chip = (
+                        f"HLTB Story "
+                        f"{hltb['main_story']:.1f} h"
+                    )
+                if hltb.get("main_extra") is not None:
+                    extras_chip = (
+                        f"Main + Extras "
+                        f"{hltb['main_extra']:.1f} h"
+                    )
+
+            genres = (
+                metadata.get("genres")
+                if metadata
+                else None
+            ) or []
+
+            list_chips_by_appid[appid] = (
+                review_chip,
+                story_chip,
+                extras_chip,
+                " · ".join(genres),
+            )
+
+    # -------------------------------------------------
     # Smooth clickable covers
     # -------------------------------------------------
 
@@ -1216,6 +1586,84 @@ def render_library(df):
             css_appid
         )
 
+        cover_fallback_url = get_cover_fallback(
+            css_appid,
+            css_game["Game"]
+        )
+
+        if view_mode == "List":
+
+            game_button_css.append(
+                f"""
+                .st-key-list_cover_{css_appid} button {{
+                    width: 100% !important;
+                    min-height: 0 !important;
+                    height: auto !important;
+                    aspect-ratio: 460 / 215 !important;
+                    padding: 0 !important;
+                    border: 0 !important;
+                    border-radius: 6px !important;
+                    background-image: url("{css_image_url}"), url("{cover_fallback_url}") !important;
+                    background-size: cover, cover !important;
+                    background-position: center, center !important;
+                    background-repeat: no-repeat !important;
+                    color: transparent !important;
+                    font-size: 0 !important;
+                    box-shadow: none !important;
+                    overflow: hidden !important;
+                }}
+
+                .st-key-list_cover_{css_appid} button p {{
+                    font-size: 0 !important;
+                    color: transparent !important;
+                }}
+
+                .st-key-list_cover_{css_appid} button:hover {{
+                    filter: brightness(1.12);
+                }}
+                """
+            )
+
+            continue
+
+        status_color = STATUS_COLORS.get(css_game["Status"])
+
+        hours_value = float(css_game["Hours"])
+        hours_pill_css = ""
+        if hours_value > 0:
+            hours_pill_css = f"""
+            .st-key-open_game_{css_appid} button::before {{
+                content: "{hours_value:.1f} h";
+                position: absolute;
+                bottom: 8px;
+                left: 8px;
+                padding: 1px 7px;
+                border-radius: 999px;
+                background: rgba(0, 0, 0, 0.66);
+                color: #ffffff;
+                font-size: 0.68rem;
+                font-weight: 600;
+                line-height: 1.4;
+                pointer-events: none;
+            }}
+            """
+
+        status_dot_css = ""
+        if status_color:
+            status_dot_css = f"""
+            .st-key-open_game_{css_appid} button::after {{
+                content: "";
+                position: absolute;
+                top: 8px;
+                left: 8px;
+                width: 10px;
+                height: 10px;
+                border-radius: 50%;
+                background: {status_color};
+                box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.55);
+            }}
+            """
+
         game_button_css.append(
             f"""
             .st-key-open_game_{css_appid} button {{
@@ -1226,14 +1674,15 @@ def render_library(df):
                 padding: 0 !important;
                 border: 0 !important;
                 border-radius: 8px !important;
-                background-image: url("{css_image_url}") !important;
-                background-size: cover !important;
-                background-position: center !important;
+                background-image: url("{css_image_url}"), url("{cover_fallback_url}") !important;
+                background-size: cover, cover !important;
+                background-position: center, center !important;
                 background-repeat: no-repeat !important;
                 color: transparent !important;
                 font-size: 0 !important;
                 box-shadow: none !important;
                 overflow: hidden !important;
+                position: relative;
             }}
 
             .st-key-open_game_{css_appid} button p {{
@@ -1244,11 +1693,92 @@ def render_library(df):
             .st-key-open_game_{css_appid} button:hover {{
                 filter: brightness(1.06);
             }}
+
+            {hours_pill_css}
+
+            {status_dot_css}
             """
         )
 
+    list_mode_css = ""
+
+    if view_mode == "List":
+        # Denser rows: pull them closer together and compact the
+        # status selector (a react-aria combobox: input padding and
+        # font set its height). Scoped to rows containing a list
+        # thumbnail, so toolbar and grid never change.
+        list_mode_css = """
+        [class*="st-key-list_row_"] {
+            margin-top: -10px !important;
+        }
+
+        [class*="st-key-list_row_"]:nth-child(odd) {
+            background: rgba(199, 213, 224, 0.03);
+            border-radius: 6px;
+        }
+
+        div[data-testid="stHorizontalBlock"]:has([class*="st-key-list_cover_"]):hover {
+            background: rgba(102, 192, 244, 0.05);
+            border-radius: 8px;
+        }
+
+        div[data-testid="stHorizontalBlock"]:has([class*="st-key-list_cover_"]) div[data-testid="stMarkdownContainer"] p {
+            margin: 0 !important;
+            font-size: 0.92rem !important;
+        }
+
+        div[data-testid="stHorizontalBlock"]:has([class*="st-key-list_cover_"]) div[data-testid="stSelectbox"] .react-aria-ComboBox,
+        div[data-testid="stHorizontalBlock"]:has([class*="st-key-list_cover_"]) div[data-testid="stSelectbox"] [role="group"],
+        div[data-testid="stHorizontalBlock"]:has([class*="st-key-list_cover_"]) div[data-testid="stSelectbox"] input,
+        div[data-testid="stHorizontalBlock"]:has([class*="st-key-list_cover_"]) div[data-testid="stSelectbox"] button {
+            height: auto !important;
+            min-height: 0 !important;
+        }
+
+        div[data-testid="stHorizontalBlock"]:has([class*="st-key-list_cover_"]) div[data-testid="stSelectbox"] input {
+            padding-top: 4px !important;
+            padding-bottom: 4px !important;
+            font-size: 0.8rem !important;
+            line-height: 1.3 !important;
+        }
+
+        div[data-testid="stHorizontalBlock"]:has([class*="st-key-list_cover_"]) div[data-testid="stSelectbox"] button {
+            padding-top: 0 !important;
+            padding-bottom: 0 !important;
+        }
+
+        [class*="st-key-list_row_"] div[data-testid="stColumn"] {
+            display: flex !important;
+            flex-direction: column !important;
+            justify-content: center !important;
+        }
+
+        /* Streamlit gives every markdown container a -16px
+           bottom margin; inside list rows it collapses the
+           height chain and pushes text below the row's
+           center. Neutralize it, let the column blocks fill
+           their column, and center their content. */
+
+        [class*="st-key-list_row_"] div[data-testid="stMarkdownContainer"] {
+            margin: 0 !important;
+        }
+
+        [class*="st-key-list_row_"] div[data-testid="stColumn"] > div {
+            height: 100% !important;
+            justify-content: center !important;
+        }
+
+        /* The collapsed "Status" label still reserves a row
+           of space; removing it keeps rows this compact. */
+
+        [class*="st-key-list_row_"] div[data-testid="stSelectbox"] label {
+            display: none !important;
+        }
+        """
+
     st.markdown(
         "<style>"
+        + list_mode_css
         + "".join(game_button_css)
         + "</style>",
         unsafe_allow_html=True
@@ -1258,100 +1788,207 @@ def render_library(df):
     # Gallery
     # -------------------------------------------------
 
-    for start in range(
-        0,
-        len(gallery_df),
-        GAMES_PER_ROW
-    ):
+    if view_mode == "List":
 
-        row_games = gallery_df.iloc[
-            start:
-            start + GAMES_PER_ROW
-        ]
+        for _, game in gallery_df.iterrows():
 
-        columns = st.columns(
+            appid = int(
+                game["AppID"]
+            )
+
+            with st.container(
+                key=f"list_row_{appid}"
+            ):
+
+                (
+                    review_chip,
+                    story_chip,
+                    extras_chip,
+                    genre_text,
+                ) = list_chips_by_appid.get(
+                    appid,
+                    (None, None, None, "")
+                )
+
+                (
+                    cover_col,
+                    name_col,
+                    genre_col,
+                    review_col,
+                    length_col,
+                    hours_col,
+                    status_pick_col,
+                ) = st.columns(
+                    [
+                        0.3,
+                        1.55,
+                        1.0,
+                        0.42,
+                        1.35,
+                        0.35,
+                        0.9,
+                    ],
+                    gap="small",
+                    vertical_alignment="center"
+                )
+
+                # -----------------------------
+                # Clickable cover thumbnail
+                # -----------------------------
+
+                with cover_col:
+
+                    st.button(
+                        f"Open {game['Game']}, "
+                        f"{float(game['Hours']):.1f} hours played",
+                        key=f"list_cover_{appid}",
+                        width="stretch",
+                        on_click=open_game_dialog,
+                        args=(appid,)
+                    )
+
+                # -----------------------------
+                # Name
+                # -----------------------------
+
+                with name_col:
+
+                    st.markdown(
+                        f"**{shorten_game_title(game['Game'])}**"
+                    )
+
+                # -----------------------------
+                # Genres
+                # -----------------------------
+
+                with genre_col:
+
+                    if genre_text:
+                        st.markdown(
+                            '<div style="'
+                            'color: #7b8fa3;'
+                            'font-size: 0.8rem;'
+                            'white-space: nowrap;'
+                            'overflow: hidden;'
+                            'text-overflow: ellipsis;'
+                            f'">{html_escape(genre_text)}</div>',
+                            unsafe_allow_html=True
+                        )
+
+                # -----------------------------
+                # Review chip in its own cell;
+                # both HLTB lengths share one
+                # cell so they sit together.
+                # Right edges align across rows.
+                # -----------------------------
+
+                with review_col:
+
+                    _list_chip_cell(review_chip)
+
+                with length_col:
+
+                    _list_chip_cell(
+                        story_chip,
+                        extras_chip
+                    )
+
+                # -----------------------------
+                # Hours
+                # -----------------------------
+
+                with hours_col:
+
+                    hours_value = float(game["Hours"])
+
+                    if hours_value > 0:
+                        st.markdown(
+                            '<div style="text-align: right;">'
+                            '<span style="'
+                            'color: #c7d5e0;'
+                            'font-size: 0.85rem;'
+                            'font-weight: 600;'
+                            '">'
+                            f'{hours_value:.1f} h'
+                            '</span></div>',
+                            unsafe_allow_html=True
+                        )
+                    else:
+                        st.markdown(
+                            '<div style="text-align: right;">'
+                            '<span style="'
+                            'color: #5c6f82;'
+                            'font-size: 0.85rem;'
+                            '">&mdash;</span></div>',
+                            unsafe_allow_html=True
+                        )
+
+                # -----------------------------
+                # Quick status
+                # -----------------------------
+
+                with status_pick_col:
+
+                    _quick_status_selectbox(game)
+
+    else:
+
+        for start in range(
+            0,
+            len(gallery_df),
             GAMES_PER_ROW
-        )
-
-        for column, (_, game) in zip(
-            columns,
-            row_games.iterrows()
         ):
 
-            with column:
+            row_games = gallery_df.iloc[
+                start:
+                start + GAMES_PER_ROW
+            ]
 
-                appid = int(
-                    game["AppID"]
-                )
+            columns = st.columns(
+                GAMES_PER_ROW
+            )
 
-                # ---------------------------------
-                # Smooth clickable banner
-                # ---------------------------------
+            for column, (_, game) in zip(
+                columns,
+                row_games.iterrows()
+            ):
 
-                st.button(
-                    f"Open {game['Game']}",
-                    key=f"open_game_{appid}",
-                    width="stretch",
-                    on_click=open_game_dialog,
-                    args=(appid,)
-                )
+                with column:
 
-                # ---------------------------------
-                # Name
-                # ---------------------------------
-
-                display_name = shorten_game_title(
-                    game["Game"]
-                )
-
-                st.markdown(
-                    f"**{display_name}**"
-                )
-
-                # ---------------------------------
-                # Hours
-                # ---------------------------------
-
-                st.caption(
-                    f"⏱️ {game['Hours']:.1f} h"
-                )
-
-                # ---------------------------------
-                # Quick status
-                # ---------------------------------
-
-                current_status = (
-                    game["Status"]
-                )
-
-                if current_status in STATUSES:
-
-                    current_index = (
-                        STATUSES.index(
-                            current_status
-                        )
+                    appid = int(
+                        game["AppID"]
                     )
 
-                else:
+                    # ---------------------------------
+                    # Smooth clickable banner
+                    # ---------------------------------
 
-                    current_index = 0
-
-                status_key = (
-                    f"gallery_status_{appid}_{current_index}"
-                )
-
-                st.selectbox(
-                    "Status",
-                    STATUSES,
-                    index=current_index,
-                    key=status_key,
-                    label_visibility="collapsed",
-                    on_change=save_gallery_status,
-                    args=(
-                        appid,
-                        status_key
+                    st.button(
+                        f"Open {game['Game']}, "
+                        f"{float(game['Hours']):.1f} hours played",
+                        key=f"open_game_{appid}",
+                        width="stretch",
+                        on_click=open_game_dialog,
+                        args=(appid,)
                     )
-                )
+
+                    # ---------------------------------
+                    # Name
+                    # ---------------------------------
+
+                    display_name = shorten_game_title(
+                        game["Game"]
+                    )
+
+                    st.markdown(
+                        f"**{display_name}**"
+                    )
+
+                    # ---------------------------------
+                    # Quick status
+                    # ---------------------------------
+
+                    _quick_status_selectbox(game)
 
     # -------------------------------------------------
     # Compact navigation (bottom)

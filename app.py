@@ -55,6 +55,11 @@ st.markdown(
     [data-testid="stMainBlockContainer"] {
         padding-top: 2rem;
     }
+
+    /* Steam-style light-blue primary actions carry a dark label for contrast */
+    button[kind="primary"] p {
+        color: #0a141f;
+    }
     </style>
     """,
     unsafe_allow_html=True

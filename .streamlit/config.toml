@@ -1,0 +1,8 @@
+# Pecetracker visual theme — Steam-inspired dark palette.
+# Picked up automatically when running from the project root.
+[theme]
+base = "dark"
+primaryColor = "#66c0f4"
+backgroundColor = "#0e1621"
+secondaryBackgroundColor = "#1b2838"
+textColor = "#c7d5e0"

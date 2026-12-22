@@ -1,6 +1,8 @@
 import streamlit as st
 import sqlite3
 
+from urllib.parse import quote
+
 from database import save_game_status
 from app_logging import get_logger
 from constants import STATUSES
@@ -35,6 +37,41 @@ def get_game_image(appid):
         f"https://shared.fastly.steamstatic.com/"
         f"store_item_assets/steam/apps/{appid}/header.jpg"
     )
+
+
+def get_cover_fallback(appid, title):
+    """Data-URI tile used as a lower CSS background layer.
+
+    When Steam has no header art for a game, the browser skips the
+    failed image layer and reveals this tile instead of an empty hole.
+    """
+    words = [
+        "".join(ch for ch in word if ch.isalnum())
+        for word in str(title).split()
+    ]
+    words = [word for word in words if word]
+
+    if len(words) >= 3:
+        initials = "".join(word[0] for word in words[:3])
+    elif len(words) == 2:
+        initials = "".join(word[0] for word in words)
+    elif words:
+        initials = words[0][:2]
+    else:
+        initials = "?"
+
+    initials = initials.upper()[:3]
+    hue = int(appid) % 360
+
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="460" height="215">'
+        f'<rect width="460" height="215" fill="hsl({hue}, 30%, 26%)"/>'
+        '<text x="230" y="132" fill="rgba(255, 255, 255, 0.82)" '
+        'font-size="76" font-weight="700" text-anchor="middle" '
+        f'font-family="sans-serif">{initials}</text>'
+        '</svg>'
+    )
+    return "data:image/svg+xml," + quote(svg)
 
 def save_gallery_status(appid, widget_key):
     if st.session_state.get(widget_key) not in STATUSES:
