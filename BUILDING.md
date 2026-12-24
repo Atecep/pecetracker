@@ -105,15 +105,16 @@ Run it with:
 
 ## 5. Local distribution archive
 
-The build script also creates `dist/Pecetracker-v1.5.0-linux-x86_64.tar.xz`
-(the architecture follows the build host). It does not publish anything.
+The build script also creates `dist/Pecetracker-v1.6.1-linux-x86_64.tar.xz`
+(the architecture follows the build host; the version follows `APP_VERSION`
+in `version.py`). It does not publish anything.
 To recreate it manually:
 
 From the project root:
 
 ```bash
 cd dist
-tar -cJf Pecetracker-v1.5.0-linux-x86_64.tar.xz Pecetracker
+tar -cJf Pecetracker-v1.6.1-linux-x86_64.tar.xz Pecetracker
 ```
 
 ## Testing a freshly rebuilt Linux bundle
@@ -238,7 +239,7 @@ dist-windows\Pecetracker\
 into:
 
 ```text
-Pecetracker-v1.5.0-windows-x86_64.zip
+Pecetracker-v1.6.1-windows-x86_64.zip
 ```
 
 ---
@@ -297,7 +298,7 @@ For example:
 
 ```python
 APP_NAME = "Pecetracker"
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.6.1"
 GITHUB_REPOSITORY = "Atecep/pecetracker"
 ```
 
@@ -309,15 +310,17 @@ v1.0.1
 v1.1.0
 ```
 
-APP_VERSION remains 1.5.0 during rebranding validation. The future 1.6.0 release is
-separate work. The scripts create local artifacts only; do not upload/rename old
-releases or assets. Keep `global-db` and all `global_metadata.db*` filenames stable.
+1.6.0 was published on 2026-10-23 and is the latest release; the current source
+tree is developing 1.6.1, which has not yet been tagged or published. The
+build scripts create local artifacts only; do not retag, rename, or republish
+the published 1.6.0 release or its assets. Keep `global-db` and all
+`global_metadata.db*` filenames stable.
 
 The update checker compares versions using the new repository. Old installed
 builds continue through GitHub's repository-rename redirects, so the old repository
-name must not be reused. A rebranding-only build at 1.5.0 is not advertised as an
-upgrade to an installed 1.5.0 build; compare behaviour using an isolated data home
-or close the existing instance normally.
+name must not be reused. An unreleased 1.6.1 build is not advertised as an
+upgrade until its release is published; compare behaviour using an isolated data
+home or close the existing instance normally.
 
 ## Regression tests
 

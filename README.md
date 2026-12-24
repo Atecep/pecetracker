@@ -47,9 +47,10 @@ Screenshots show a demo library with illustrative covers; no personal data is us
 ## Download
 
 Pre-built versions are distributed through [GitHub Releases](https://github.com/Atecep/pecetracker/releases).
-The names below describe new Pecetracker builds. Historical releases retain their
-original SteamLibraryTracker archive/executable names. The rebranding keeps
-version 1.5.0 during validation; a 1.6.0 release has not been prepared or published.
+The latest published release is 1.6.0 (2026-10-23). The names below describe
+current Pecetracker builds; historical releases retain their original
+SteamLibraryTracker archive/executable names. The source tree is currently
+developing 1.6.1, which has not yet been tagged or published.
 
 ### Windows
 
@@ -69,7 +70,7 @@ No Python installation is required.
 2. Extract it:
 
 ```bash
-tar -xf Pecetracker-v1.5.0-linux-x86_64.tar.xz
+tar -xf Pecetracker-v1.6.0-linux-x86_64.tar.xz
 cd Pecetracker
 ```
 
@@ -191,9 +192,14 @@ Network requests are used only to retrieve the Steam library, application metada
 ## Development
 
 For instructions on running or building Pecetracker from source, see [BUILDING.md](BUILDING.md).
+Release history is recorded in [CHANGELOG.md](CHANGELOG.md).
 
 ## Disclaimer
 
 Pecetracker is an independent project and is not affiliated with or endorsed by Valve Corporation or HowLongToBeat.
 
 Steam and the Steam logo are trademarks and/or registered trademarks of Valve Corporation.
+
+## License
+
+Pecetracker is released under the [MIT License](LICENSE).
