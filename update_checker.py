@@ -95,10 +95,18 @@ def check_for_updates(
 
     latest = _parse_version(tag_name)
 
+    # Only link to this repository's own releases page. The legacy
+    # repository name is also allowed: GitHub redirects it to the
+    # canonical repository, whose release URL is what the API returns.
     if (
         latest is None
         or latest <= current
-        or not release_url
+        or not release_url.startswith(
+            (
+                f"https://github.com/{repository}/releases/",
+                f"https://github.com/{GITHUB_REPOSITORY}/releases/",
+            )
+        )
     ):
         return None
 

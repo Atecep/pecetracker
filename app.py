@@ -143,9 +143,13 @@ if initial_connection_name:
 # HEADER
 # =========================================================
 
+# Only trust Steam's avatar CDN: the URL is interpolated into CSS below.
 header_avatar_url = (
     player.get("avatarfull")
     if player is not None
+    and str(player.get("avatarfull", "")).startswith(
+        "https://avatars.steamstatic.com/"
+    )
     else ""
 )
 

@@ -635,7 +635,7 @@ def show_game_details(game, df):
             <div class="slt-hero-scrim"></div>
             <div class="slt-hero-text">
                 <div class="slt-hero-title">{html_escape(game_name)}</div>
-                <div class="slt-hero-status">{format_status(current_status)}</div>
+                <div class="slt-hero-status">{html_escape(format_status(current_status))}</div>
             </div>
         </div>
         """,
@@ -681,7 +681,7 @@ def show_game_details(game, df):
     if review_description or review_score is not None:
         review_secondary_parts = []
         if review_description:
-            review_secondary_parts.append(f"Steam: {review_description}")
+            review_secondary_parts.append(f"Steam: {html_escape(review_description)}")
         if review_score is not None:
             review_secondary_parts.append(f"{APP_NAME} Score: {review_score:.1f}%")
 
@@ -984,7 +984,7 @@ def show_game_details(game, df):
     if secondary_info:
 
         st.markdown(
-            f'<div class="secondary-info">{" · ".join(secondary_info)}</div>',
+            f'<div class="secondary-info">{html_escape(" · ".join(secondary_info))}</div>',
             unsafe_allow_html=True,
         )
 
