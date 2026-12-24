@@ -69,6 +69,7 @@ a = Analysis(
     binaries=[],
     datas=[
         ("app.py", "."),
+        (".streamlit/config.toml", ".streamlit"),
         *streamlit_datas,
         *streamlit_metadata,
         *altair_datas,
