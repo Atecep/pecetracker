@@ -19,6 +19,7 @@ altair_metadata = copy_metadata("altair")
 project_hiddenimports = [
     "app_logging",
     "app_paths",
+    "external_env",
     "constants",
     "database",
     "global_bootstrap",

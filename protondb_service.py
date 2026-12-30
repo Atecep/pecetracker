@@ -10,6 +10,7 @@ from typing import Any
 
 import requests
 
+from external_env import external_process_env
 from version import USER_AGENT, GITHUB_URL
 
 
@@ -169,6 +170,7 @@ def detect_local_system_profile() -> dict[str, Any]:
                 text=True,
                 timeout=3,
                 check=False,
+                env=external_process_env(),
             )
             current_gpu = None
             for raw_line in completed.stdout.splitlines():
@@ -201,6 +203,7 @@ def detect_local_system_profile() -> dict[str, Any]:
                 text=True,
                 timeout=3,
                 check=False,
+                env=external_process_env(),
             )
             for line in completed.stdout.splitlines():
                 parts = [part.strip() for part in line.split(",", 1)]

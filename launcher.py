@@ -21,6 +21,7 @@ from streamlit import config as streamlit_config
 from streamlit.web import bootstrap
 
 from app_paths import DATA_DIR, ensure_data_dir
+from external_env import clean_external_env, external_process_env
 from version import APP_VERSION
 
 
@@ -341,6 +342,49 @@ def should_replace_existing_version(
     """Return True when this launcher should replace the running instance."""
     return compare_versions(APP_VERSION, existing_version) > 0
 
+def _open_browser_with_command_isolated(command: str, url: str) -> None:
+    """Streamlit's command launch, with a decontaminated child environment.
+
+    ``xdg-open`` (and ``kde-open``/``open`` on other POSIX systems) must not
+    inherit PyInstaller's bundled ``LD_LIBRARY_PATH``. ``env=None`` keeps
+    Windows and unfrozen runs inheriting unchanged.
+    """
+    import subprocess  # noqa: S404
+
+    with open(os.devnull, "w", encoding="utf-8") as devnull:
+        subprocess.Popen(
+            [command, url],
+            stdout=devnull,
+            stderr=subprocess.STDOUT,
+            env=external_process_env(),
+        )  # noqa: S603
+
+
+def _open_browser_with_webbrowser_isolated(url: str) -> None:
+    """Streamlit's webbrowser fallback, spawned with a cleaned environment."""
+    with clean_external_env():
+        webbrowser.open(url)
+
+
+def install_external_browser_isolation() -> None:
+    """Patch Streamlit's browser launchers to isolate external processes.
+
+    Streamlit selects the platform launcher itself (``xdg-open`` on Linux,
+    ``webbrowser`` on Windows, ``open`` on macOS); only its two low-level
+    launch helpers are replaced, so platform selection and the
+    ``server.headless`` guard in ``bootstrap`` are preserved. Idempotent.
+    """
+    try:
+        from streamlit import cli_util
+    except Exception:
+        return
+    if getattr(cli_util, "_pecetracker_external_env_isolation", False):
+        return
+    cli_util._open_browser_with_command = _open_browser_with_command_isolated
+    cli_util._open_browser_with_webbrowser = _open_browser_with_webbrowser_isolated
+    cli_util._pecetracker_external_env_isolation = True
+
+
 def reopen_existing_instance(
     wait_seconds: float = 0.0,
 ) -> bool:
@@ -373,7 +417,10 @@ def reopen_existing_instance(
             if state.get("protocol") == 2 and not identity_matches(pid, state.get("identity")):
                 return False
             if server_is_healthy(port):
-                webbrowser.open(app_url(port))
+                # webbrowser spawns the external browser synchronously;
+                # keep PyInstaller's bundled LD_LIBRARY_PATH out of it.
+                with clean_external_env():
+                    webbrowser.open(app_url(port))
                 return True
 
         if time.monotonic() >= deadline:
@@ -477,6 +524,11 @@ def main() -> None:
             "client_toolbarMode": "viewer",
             "logger_hideWelcomeMessage": True,
         }
+
+        # Internal Streamlit processes keep the bundled environment; only
+        # the browser it launches externally (xdg-open/kde-open/webbrowser)
+        # gets a decontaminated environment.
+        install_external_browser_isolation()
 
         streamlit_config._main_script_path = str(app_path)
         bootstrap.load_config_options(flag_options)

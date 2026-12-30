@@ -103,12 +103,18 @@ def main():
         inode=lock.stat().st_ino
         before={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in (data/'library.db',config)}
         # Streamlit calls xdg-open directly on Linux and ignores BROWSER.
-        # Keep that automatic browser launch isolated from the real desktop.
+        # Keep that automatic browser launch isolated from the real desktop,
+        # and record the environment xdg-open receives: the frozen bundle
+        # must not leak PyInstaller's bundled LD_LIBRARY_PATH into it.
         bin_dir=scratch/'bin';bin_dir.mkdir()
+        xdg_env_path=scratch/'xdg-open-env.txt'
         xdg_open=bin_dir/'xdg-open'
-        xdg_open.write_text('#!/bin/sh\nexit 0\n')
+        xdg_open.write_text('#!/bin/sh\nprintf \'LD_LIBRARY_PATH=%s\\n\' "${LD_LIBRARY_PATH-<unset>}" > "'+str(xdg_env_path)+'"\nprintf \'LD_LIBRARY_PATH_ORIG=%s\\n\' "${LD_LIBRARY_PATH_ORIG-<unset>}" >> "'+str(xdg_env_path)+'"\nexit 0\n')
         xdg_open.chmod(0o755)
         env=dict(os.environ,HOME=str(scratch),USERPROFILE=str(scratch),XDG_DATA_HOME=str(scratch),XDG_CONFIG_HOME=str(scratch),LOCALAPPDATA=str(scratch),PATH=str(bin_dir)+os.pathsep+os.environ.get('PATH',''),PYTHONDONTWRITEBYTECODE='1',BROWSER='/bin/true',HTTP_PROXY='http://127.0.0.1:9',HTTPS_PROXY='http://127.0.0.1:9',ALL_PROXY='http://127.0.0.1:9',NO_PROXY='127.0.0.1,localhost')
+        # Deterministic pre-bundle state: the bootloader must add the
+        # bundle path, and the launcher must strip it for xdg-open.
+        env.pop('LD_LIBRARY_PATH',None);env.pop('LD_LIBRARY_PATH_ORIG',None)
         with (args.output/'frozen.log').open('w') as log,(args.output/'browser.log').open('w') as browser_log:
             app=subprocess.Popen([str(executable)],env=env,stdout=log,stderr=subprocess.STDOUT)
             browser=None
@@ -127,6 +133,16 @@ def main():
                 else:raise RuntimeError('Frozen server did not become healthy')
                 if state['pid']!=app.pid or state['protocol']!=2:raise RuntimeError('Unexpected ownership record')
                 if lock.stat().st_ino!=inode:raise RuntimeError('Legacy lock inode was replaced')
+                # The first launch's Streamlit browser open must reach the
+                # fake xdg-open with no bundled LD_LIBRARY_PATH. The app
+                # itself still runs with the bundled environment, so this
+                # only passes when isolation happens at the launch boundary.
+                for _ in range(100):
+                    if xdg_env_path.exists():break
+                    time.sleep(.1)
+                else:raise RuntimeError('Streamlit did not invoke xdg-open')
+                recorded=dict(line.split('=',1) for line in xdg_env_path.read_text().splitlines() if '=' in line)
+                if recorded.get('LD_LIBRARY_PATH')!='<unset>' or recorded.get('LD_LIBRARY_PATH_ORIG')!='<unset>':raise RuntimeError(f'xdg-open received contaminated library path: {recorded}')
                 # Same-version launch must reopen the verified owner, not start
                 # another server or terminate the first one.
                 second=subprocess.run([str(executable)],env=env,stdout=log,stderr=subprocess.STDOUT,timeout=20)
@@ -154,7 +170,7 @@ def main():
                 with sqlite3.connect(data/'library.db') as connection:
                     if connection.execute('SELECT hltb_id,match_confidence FROM hltb_metadata WHERE appid=620').fetchone()!=(42,'manual'):raise RuntimeError('Manual HLTB fixture changed')
                 if (scratch/'Pecetracker').exists():raise RuntimeError('A second data directory was created')
-                print('Frozen Linux smoke passed: Pecetracker title/tagline, legacy data unchanged, manual ID, native lock and second launch',flush=True)
+                print('Frozen Linux smoke passed: Pecetracker title/tagline, legacy data unchanged, manual ID, native lock, second launch and xdg-open library-path isolation',flush=True)
             finally:
                 stop_process(browser,process_group=True)
                 stop_process(app)
