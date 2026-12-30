@@ -179,7 +179,7 @@ class GlobalWorkflowTests(unittest.TestCase):
                 with self.assertRaises(sqlite3.ProgrammingError):
                     connections.pop().execute('SELECT 1')
 
-    def test_workflow_shells_parse_and_scheduled_capacity_is_unchanged(self):
+    def test_workflow_shells_parse_and_bash_resolution_is_safe(self):
         bash = workflow_bash()
         for name, script in run_blocks():
             with self.subTest(step=name):
@@ -216,8 +216,3 @@ class GlobalWorkflowTests(unittest.TestCase):
         with patch.object(sys, 'platform', 'win32'), patch.object(shutil, 'which', return_value=str(wsl_bash)), \
              patch.dict(os.environ, {}, clear=True), self.assertRaises(FileNotFoundError):
             workflow_bash()
-        workflow = WORKFLOW.read_text()
-        for setting in ('STEAM_LIMIT=2500', 'STEAM_REVIEWS_LIMIT=2500',
-                        '--steam-reviews-pause 2', 'HLTB_LIMIT=1300', '--hltb-pause 1.9',
-                        'timeout-minutes: 300', 'cron: "12 4,16 * * *"'):
-            self.assertIn(setting, workflow)

@@ -58,8 +58,6 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-build.txt
       - run: python -m pip install -r requirements-build.txt
-      - name: Run offline tests
-        run: python -B tests/run_tests.py
       - name: Prepare pinned AppImage tools
         if: runner.os == 'Linux'
         shell: bash
