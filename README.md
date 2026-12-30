@@ -8,9 +8,13 @@ A Steam library and backlog manager.
 
 Pecetracker runs locally on your computer and uses the Steam Web API to load your games and playtime. Personal statuses, notes and cached metadata are stored locally.
 
-![Library](docs/screenshots/library.png)
+### Grid View
 
-Screenshots show a demo library with illustrative covers; no personal data is used.
+![Library Grid View](docs/screenshots/library.png)
+
+### List View
+
+![Library List View](docs/screenshots/library2.png)
 
 ## Features
 
@@ -21,7 +25,8 @@ Screenshots show a demo library with illustrative covers; no personal data is us
   - Playing
   - Finished
 - Add personal notes to games
-- Browse, search, filter and sort your library
+- Browse your library in Grid or List View, with search, filters and sorting
+- View library statistics and status distribution
 - View cached Steam Store metadata, including genres, categories, developers, publishers and reviews
 - View **HowLongToBeat** estimates for:
   - Main Story
@@ -42,15 +47,12 @@ Screenshots show a demo library with illustrative covers; no personal data is us
 - Local persistent storage
 - Single-instance launcher with automatic recovery
 - Update notifications through GitHub Releases
-- Standalone builds for Windows and Linux
+- Standalone Windows executable and portable Linux AppImage
 
 ## Download
 
 Pre-built versions are distributed through [GitHub Releases](https://github.com/Atecep/pecetracker/releases).
-The latest published release is 1.6.0 (2026-10-23). The names below describe
-current Pecetracker builds; historical releases retain their original
-SteamLibraryTracker archive/executable names. The source tree is currently
-developing 1.7.0, which has not yet been tagged or published.
+Download the latest release for your platform. SHA-256 checksums are provided for the current release artifacts.
 
 ### Windows
 

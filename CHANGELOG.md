@@ -5,30 +5,30 @@ documented in this file. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-Entries up to 1.6.0 are backfilled from the published GitHub Releases and the
-git history. The 1.6.1 entry covers the unreleased commits on top of the
-published `v1.6.0` tag; it is not yet tagged or published.
+Entries up to 1.6.0 are backfilled from published GitHub Releases and git history.
 
-## [1.6.1] — Unreleased
+## [1.7.0] — 2026-12-30
+
+### Added
+
+- Compact List View with genres, Steam review scores, HowLongToBeat estimates, playtime and status controls.
+- Portable Linux AppImage and single-file Windows executable.
+- Automated cross-platform release builds with SHA-256 checksums.
 
 ### Changed
 
-- Redesigned the library UI with a Steam-inspired theme and a rich list view.
-- Reduced `PAGE_SIZE` from 198 to 150 to speed up Streamlit reruns.
-- Restored independent 2500-app Steam details and reviews throughput in the
-  global metadata pipeline.
+- Redesigned the library with a Steam-inspired dark theme and improved status visualization.
+- Improved library responsiveness by reducing the page size to 150 games.
+- Improved Steam review rotation, diagnostics and retry policies, including longer cooldowns for unavailable games.
+- Independent Steam details and reviews acquisition budgets.
 
 ### Fixed
 
-- Include every game in the current Steam library in JSON backups, using
-  playtime-based default statuses for games without personal edits.
-- Persist Steam review cooldowns and rotate the oldest review summaries.
-- Recover Steam review sync from transient failures instead of failing the
-  whole acquisition run.
-- Preserve valid progress when a global metadata acquisition fails part-way.
-- Fix SQLite cleanup and Windows Bash execution.
-- Fix Git Bash path identity checks on Windows.
-- Fix version-dependent rebranding regressions for the 1.6.0 release.
+- JSON backups now include every game in the current library, including default statuses.
+- Improved recovery from transient metadata failures while preserving valid progress and cached data.
+- Hardened untrusted HTML and URL handling.
+- Fixed SQLite cleanup, Windows Bash execution and version-dependent regression tests.
+- Fixed Linux browser launching by isolating bundled libraries from external system processes.
 
 ## [1.6.0] — 2026-10-23
 
@@ -148,7 +148,7 @@ First public release.
 - Standalone Windows and Linux builds, single-instance launcher with
   automatic recovery, and built-in update notifications.
 
-[1.6.1]: https://github.com/Atecep/pecetracker/compare/v1.6.0...HEAD
+[1.7.0]: https://github.com/Atecep/pecetracker/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/Atecep/pecetracker/releases/tag/v1.6.0
 [1.5.0]: https://github.com/Atecep/pecetracker/releases/tag/v1.5.0
 [1.4.0]: https://github.com/Atecep/pecetracker/releases/tag/v1.4.0
