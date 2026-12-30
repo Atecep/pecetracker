@@ -10,7 +10,7 @@ Pecetracker runs locally on your computer and uses the Steam Web API to load you
 
 ### Grid View
 
-![Library Grid View](docs/screenshots/library.png)
+![Library Grid View](docs/screenshots/library1.png)
 
 ### List View
 
