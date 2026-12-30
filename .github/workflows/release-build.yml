@@ -1,0 +1,133 @@
+name: Pecetracker Release Builds
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Expected application version (must match version.py)"
+        required: true
+        default: "1.7.0"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  validate-version:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Verify application version
+        run: |
+          python3 - <<'PY'
+          import sys
+          sys.path.insert(0, ".")
+          import version
+          expected = "${{ inputs.version }}"
+          if version.APP_VERSION != expected:
+              raise SystemExit(f"version.py reports {version.APP_VERSION}, expected {expected}")
+          print(f"Release version verified: {version.APP_VERSION}")
+          PY
+
+  build:
+    needs: validate-version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-22.04
+            build_command: bash ./build_linux.sh
+            artifact: Pecetracker-Linux-x86_64.AppImage
+            artifact_path: dist/Pecetracker-Linux-x86_64.AppImage
+            checksum_path: dist/Pecetracker-Linux-x86_64.AppImage.sha256
+          - name: Windows
+            os: windows-2022
+            build_command: pwsh -File ./build_windows.ps1
+            artifact: Pecetracker-Windows-x86_64.exe
+            artifact_path: dist-windows/Pecetracker-Windows-x86_64.exe
+            checksum_path: dist-windows/Pecetracker-Windows-x86_64.exe.sha256
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+          cache: pip
+          cache-dependency-path: requirements-build.txt
+      - run: python -m pip install -r requirements-build.txt
+      - name: Run offline tests
+        run: python -B tests/run_tests.py
+      - name: Prepare pinned AppImage tools
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          tool_dir="$RUNNER_TEMP/appimagetool-1.9.1"
+          mkdir -p "$tool_dir"
+          curl -fL --retry 3 \
+            -o "$RUNNER_TEMP/appimagetool-x86_64.AppImage" \
+            https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          printf '%s  %s\n' 'ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0' "$RUNNER_TEMP/appimagetool-x86_64.AppImage" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/appimagetool-x86_64.AppImage"
+          (
+            cd "$tool_dir"
+            "$RUNNER_TEMP/appimagetool-x86_64.AppImage" --appimage-extract >/dev/null
+          )
+          curl -fL --retry 3 \
+            -o "$RUNNER_TEMP/type2-runtime-x86_64" \
+            https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+          printf '%s  %s\n' '2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d' "$RUNNER_TEMP/type2-runtime-x86_64" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/type2-runtime-x86_64"
+          echo "APPIMAGETOOL=$tool_dir/squashfs-root/AppRun" >> "$GITHUB_ENV"
+          echo "APPIMAGETOOL_RUNTIME_FILE=$RUNNER_TEMP/type2-runtime-x86_64" >> "$GITHUB_ENV"
+      - name: Build ${{ matrix.name }} artifact
+        run: ${{ matrix.build_command }}
+      - name: Validate and checksum artifact
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          artifact="${{ matrix.artifact_path }}"
+          test -s "$artifact"
+          sha256sum "$artifact" > "$artifact.sha256"
+          sha256sum -c "$artifact.sha256"
+          extract_dir="$RUNNER_TEMP/appimage-extract"
+          mkdir -p "$extract_dir"
+          (cd "$extract_dir" && "$GITHUB_WORKSPACE/$artifact" --appimage-extract >/dev/null)
+          test -x "$extract_dir/squashfs-root/AppRun"
+          test -x "$extract_dir/squashfs-root/Pecetracker"
+          test -f "$extract_dir/squashfs-root/Pecetracker.desktop"
+          test -f "$extract_dir/squashfs-root/_internal/app.py"
+          test -f "$extract_dir/squashfs-root/_internal/.streamlit/config.toml"
+      - name: Validate and checksum artifact
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $artifact = "${{ matrix.artifact_path }}"
+          $item = Get-Item -LiteralPath $artifact -ErrorAction Stop
+          if ($item.Length -le 0) { throw "$artifact is empty" }
+          $path = (Resolve-Path -LiteralPath $artifact).Path
+          $stream = [System.IO.File]::OpenRead($path)
+          try {
+            $header = New-Object 'System.Byte[]' 2
+            if ($stream.Read($header, 0, 2) -ne 2 -or $header[0] -ne 77 -or $header[1] -ne 90) {
+              throw "$artifact is not a PE executable"
+            }
+          } finally {
+            $stream.Dispose()
+          }
+          $hash = Get-FileHash -LiteralPath $artifact -Algorithm SHA256
+          "$($hash.Hash.ToLower())  $artifact" | Set-Content -LiteralPath "$artifact.sha256" -Encoding ascii
+          $checksum = (Get-Content -LiteralPath "$artifact.sha256" -Raw).Trim().Split()[0]
+          if ($checksum -ne $hash.Hash.ToLower()) { throw "Checksum mismatch for $artifact" }
+      - name: Upload artifact and checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            ${{ matrix.artifact_path }}
+            ${{ matrix.checksum_path }}
+          if-no-files-found: error

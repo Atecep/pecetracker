@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Pecetracker
+Comment=Your Steam Library, Tamed.
+Exec=Pecetracker
+TryExec=Pecetracker
+Icon=pecetracker
+Terminal=false
+Categories=Game;Utility;
+Keywords=Steam;library;backlog;
+StartupNotify=true

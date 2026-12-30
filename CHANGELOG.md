@@ -20,6 +20,8 @@ published `v1.6.0` tag; it is not yet tagged or published.
 
 ### Fixed
 
+- Include every game in the current Steam library in JSON backups, using
+  playtime-based default statuses for games without personal edits.
 - Persist Steam review cooldowns and rotate the oldest review summaries.
 - Recover Steam review sync from transient failures instead of failing the
   whole acquisition run.

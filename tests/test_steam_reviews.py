@@ -97,6 +97,38 @@ class OfficialReviewTests(unittest.TestCase):
                 if getattr(failure,'status_code',None)==429:
                     self.assertEqual(blocked.exception.retry_after_seconds,7200)
 
+    def test_api_error_exposes_safe_response_context(self):
+        secret = 'ordinary-not-publisher'
+        failure = response(headers={'x-eresult':'42', 'Retry-After':'7200'})
+        failure._content = b'{"response":{},"key":"ordinary-not-publisher"}'
+        with patch.object(reviews.requests, 'get', return_value=failure), \
+             patch.dict('os.environ', {'STEAM_WEB_API_KEY':secret}):
+            with self.assertRaises(reviews.ReviewResponseError) as caught:
+                self.client.get_summary(298520)
+        message = str(caught.exception)
+        self.assertIn('HTTP 200', message)
+        self.assertIn('x-eresult=42', message)
+        self.assertIn('Retry-After=7200', message)
+        self.assertIn('"response":{}', message)
+        self.assertIn('<redacted>', message)
+        self.assertNotIn(secret, message)
+        self.assertNotIn('input_json', message)
+
+    def test_http_error_does_not_log_url_or_credentials(self):
+        secret = 'ordinary-not-publisher'
+        failure = response(status=403, headers={'x-eresult':'15'})
+        failure.url = reviews.REVIEWS_URL + '?key=' + secret
+        failure._content = b'{"key":"ordinary-not-publisher"}'
+        with patch.object(reviews.requests, 'get', return_value=failure):
+            with self.assertRaises(requests.HTTPError) as caught:
+                self.client.get_summary(298520)
+        message = str(caught.exception)
+        self.assertIn('HTTP 403', message)
+        self.assertIn('x-eresult=15', message)
+        self.assertIn('<redacted>', message)
+        self.assertNotIn(secret, message)
+        self.assertNotIn('key=', message)
+
     def test_retry_after_date_is_honoured(self):
         now=datetime(2026,10,23,tzinfo=timezone.utc)
         r=response(status=429,headers={'Retry-After':format_datetime(now+timedelta(hours=2),usegmt=True)})

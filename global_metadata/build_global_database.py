@@ -27,7 +27,8 @@ from constants import (  # noqa: E402
 )
 import hltb_service  # noqa: E402
 from steam_reviews import (  # noqa: E402
-    ReviewClient, ReviewResponseError, is_service_failure, is_transient_failure, retry_delay,
+    ReviewClient, ReviewResponseError, is_nomatch_error, is_service_failure,
+    is_transient_failure, retry_delay,
 )
 from steam_fetcher import (  # noqa: E402
     get_store_details,
@@ -35,6 +36,7 @@ from steam_fetcher import (  # noqa: E402
 
 from global_database import (  # noqa: E402
     GLOBAL_STEAM_REVIEWS_ERROR_COOLDOWN_SECONDS,
+    GLOBAL_STEAM_REVIEWS_NOMATCH_COOLDOWN_SECONDS,
     get_state,
     hltb_candidates,
     init_database,
@@ -333,10 +335,18 @@ def _record_steam_error(db_path, service, appid, error, report, failure_threshol
     service_failure = is_service_failure(error)
     transient_failure = is_transient_failure(error)
     delay = retry_delay(error)
+    save_options = {}
     if service == "reviews" and not service_failure and not transient_failure:
         delay = max(delay, GLOBAL_STEAM_REVIEWS_ERROR_COOLDOWN_SECONDS)
         report["individual_errors"] += 1
-    save_steam_error(db_path, appid, service, error, delay)
+        if is_nomatch_error(error):
+            # The database re-checks the stored state atomically with this
+            # write. Service/transient failures never enter this policy path.
+            save_options = dict(
+                nomatch=True,
+                nomatch_unavailable_seconds=GLOBAL_STEAM_REVIEWS_NOMATCH_COOLDOWN_SECONDS,
+            )
+    save_steam_error(db_path, appid, service, error, delay, **save_options)
     report["consecutive_failures"] = (report["consecutive_failures"] + 1
                                       if transient_failure else 0)
     if service_failure or report["consecutive_failures"] >= failure_threshold:

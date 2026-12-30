@@ -70,6 +70,7 @@ a = Analysis(
     datas=[
         ("app.py", "."),
         (".streamlit/config.toml", ".streamlit"),
+        ("LICENSE", "."),
         *streamlit_datas,
         *streamlit_metadata,
         *altair_datas,
@@ -90,6 +91,9 @@ a = Analysis(
 
 pyz = PYZ(a.pure)
 
+# The complete onedir bundle is placed in an AppDir by build_linux.sh.
+# AppImage is the single distributed artifact; the launcher keeps its native
+# process identity and lock behavior inside that bundle.
 exe = EXE(
     pyz,
     a.scripts,

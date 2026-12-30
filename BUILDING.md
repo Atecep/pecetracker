@@ -91,31 +91,31 @@ chmod +x build_linux.sh
 ./build_linux.sh
 ```
 
-The result is created in:
+The single-file result is created at:
 
 ```text
-dist/Pecetracker/
+dist/Pecetracker-Linux-x86_64.AppImage
 ```
 
 Run it with:
 
 ```bash
-./dist/Pecetracker/Pecetracker
+./dist/Pecetracker-Linux-x86_64.AppImage
 ```
 
-## 5. Local distribution archive
+## 5. AppImage packaging
 
-The build script also creates `dist/Pecetracker-v1.6.1-linux-x86_64.tar.xz`
-(the architecture follows the build host; the version follows `APP_VERSION`
-in `version.py`). It does not publish anything.
-To recreate it manually:
+`build_linux.sh` requires `appimagetool` on `PATH` (or set `APPIMAGETOOL` to
+its executable path). It creates a temporary AppDir under
+`build/appimage/Pecetracker.AppDir`, copies the complete PyInstaller onedir
+bundle into that AppDir, and adds `AppRun`, a desktop entry, application icons
+and the license. The final AppImage is the only distribution artifact; no tar
+archive is created. The build host must be x86_64.
 
-From the project root:
-
-```bash
-cd dist
-tar -cJf Pecetracker-v1.6.1-linux-x86_64.tar.xz Pecetracker
-```
+The AppImage contains the application and its required dependencies. It does
+not require Python or an installer. As with other AppImages, direct execution
+can require FUSE support on the target Linux system. The build does not publish
+anything.
 
 ## Testing a freshly rebuilt Linux bundle
 
@@ -211,36 +211,30 @@ python launcher.py
 .\build_windows.ps1
 ```
 
-The result is created in:
+The single-file result is created at:
 
 ```text
-dist-windows\Pecetracker\
+dist-windows\Pecetracker-Windows-x86_64.exe
 ```
 
 Run it with:
 
 ```powershell
-.\dist-windows\Pecetracker\Pecetracker.exe
+.\dist-windows\Pecetracker-Windows-x86_64.exe
 ```
 
-The Windows build is configured with `console=False`, so the final executable should open without a terminal window.
+The Windows build is configured with `console=False`, so the final executable
+opens without a terminal window. It contains Python, the application and its
+dependencies; neither Python nor an installer is required. The executable uses
+the application icon in `assets/pecetracker.ico`.
 
-## 7. Local distribution archive
+## 7. Single-file updates and validation
 
-The PowerShell script also creates the following archive (architecture follows
-the build host), retaining the top-level `Pecetracker` directory:
-
-Compress:
-
-```text
-dist-windows\Pecetracker\
-```
-
-into:
-
-```text
-Pecetracker-v1.6.1-windows-x86_64.zip
-```
+To update, replace only `Pecetracker-Windows-x86_64.exe`. User data remains in
+`%LOCALAPPDATA%\SteamLibraryTracker\`; no ZIP archive is created. The build host
+must be x86_64. A Linux build or Wine is not a substitute for native Windows
+validation: test startup, windowed behavior, single-instance reopening and
+persistent data on Windows before publishing.
 
 ---
 
@@ -255,9 +249,13 @@ build_linux.sh
 build_windows.ps1
 requirements-build.txt
 hooks/hook-pyarrow.py
+packaging/AppRun
+packaging/Pecetracker.desktop
+assets/pecetracker.png
+assets/pecetracker.ico
 ```
 
-The custom PyArrow hook reduces unnecessary bundled components while retaining the Arrow functionality required by Streamlit and Pandas.
+The custom PyArrow hook reduces unnecessary bundled components while retaining the Arrow functionality required by Streamlit and Pandas. The AppDir resources provide desktop integration and icons; the Windows icon is embedded in the one-file executable.
 
 ---
 
@@ -277,7 +275,7 @@ Packaged builds store user data outside the application directory.
 %LOCALAPPDATA%\SteamLibraryTracker\
 ```
 
-This allows the application folder to be replaced during an update without overwriting user settings, notes or statuses.
+This allows the executable or AppImage to be replaced during an update without overwriting user settings, notes or statuses.
 
 These historical paths are a compatibility contract and remain the defaults for
 new installations too. `library.db`, its schema, settings/backup, `slt.log` and its
@@ -298,7 +296,7 @@ For example:
 
 ```python
 APP_NAME = "Pecetracker"
-APP_VERSION = "1.6.1"
+APP_VERSION = "1.7.0"
 GITHUB_REPOSITORY = "Atecep/pecetracker"
 ```
 
@@ -311,16 +309,24 @@ v1.1.0
 ```
 
 1.6.0 was published on 2026-10-23 and is the latest release; the current source
-tree is developing 1.6.1, which has not yet been tagged or published. The
+tree is developing 1.7.0, which has not yet been tagged or published. The
 build scripts create local artifacts only; do not retag, rename, or republish
 the published 1.6.0 release or its assets. Keep `global-db` and all
 `global_metadata.db*` filenames stable.
 
 The update checker compares versions using the new repository. Old installed
 builds continue through GitHub's repository-rename redirects, so the old repository
-name must not be reused. An unreleased 1.6.1 build is not advertised as an
+name must not be reused. An unreleased 1.7.0 build is not advertised as an
 upgrade until its release is published; compare behaviour using an isolated data
 home or close the existing instance normally.
+
+## Release builds
+
+`.github/workflows/release-build.yml` is manually triggered only. It verifies
+that `version.py` matches the requested version, runs the offline suite, builds
+the Linux AppImage on `ubuntu-22.04` and the Windows EXE on `windows-2022`
+using the existing build scripts, and uploads each artifact with its `.sha256`
+checksum. It does not create tags, GitHub Releases, or published assets.
 
 ## Regression tests
 
@@ -340,12 +346,12 @@ python -B tests/linux_browser_smoke.py --browser /path/to/chromium --output /tmp
 
 It checks literal search, game details, the Linux ProtonDB dialog/back navigation and explicit note saving, and writes screenshots/logs to the output directory. It does not validate a frozen executable or live metadata services.
 
-After building on Linux, a separate smoke exercises the actual frozen executable
-and renders its onboarding page in the browser:
+After building on Linux, a separate smoke exercises the actual AppImage and
+renders its onboarding page in the browser:
 
 ```bash
 python -B tests/linux_bundle_smoke.py \
-  --executable dist/Pecetracker/Pecetracker \
+  --executable dist/Pecetracker-Linux-x86_64.AppImage \
   --browser /path/to/chromium \
   --output /tmp/pecetracker-bundle-validation
 ```
@@ -354,4 +360,5 @@ It uses a temporary legacy data directory, blocks external metadata requests,
 checks SQLite/config hashes and a manual HLTB ID, and verifies that a second
 launch reopens the authenticated owner without replacing its native lock inode.
 Linux build/runtime evidence does not validate a Windows binary or portability
-to Linux distributions with an older glibc than the build host.
+to Linux distributions with an older glibc than the build host. AppImage mounting
+also depends on the target system's FUSE/AppImage support.

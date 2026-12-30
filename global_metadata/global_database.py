@@ -12,7 +12,7 @@ from constants import (
 )
 
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 STEAM_UNAVAILABLE_RETRY_DAYS = 30
 
 # Global-only Steam refresh policy.
@@ -27,6 +27,9 @@ GLOBAL_STEAM_REVIEWS_MAX_AGE_DAYS = 90
 # refreshing the same games on successive twice-daily runs.
 GLOBAL_STEAM_REVIEWS_MIN_AGE_DAYS = 7
 GLOBAL_STEAM_REVIEWS_ERROR_COOLDOWN_SECONDS = 48 * 60 * 60
+# NoMatch plus confirmed Store unavailability needs a longer, persistent
+# suppression. Other individual review errors retain the 48-hour policy above.
+GLOBAL_STEAM_REVIEWS_NOMATCH_COOLDOWN_SECONDS = 30 * 24 * 60 * 60
 
 # Global-only HLTB no-match refresh policy. The desktop app retains its
 # separate 30-day HLTB_NO_MATCH_CACHE_DAYS setting from constants.py.
@@ -163,6 +166,8 @@ def init_database(db_path):
                 service TEXT NOT NULL CHECK(service IN ('details', 'reviews')),
                 retry_after REAL NOT NULL,
                 last_error TEXT NOT NULL,
+                nomatch INTEGER NOT NULL DEFAULT 0,
+                nomatch_at REAL,
                 PRIMARY KEY(appid, service)
             );
 
@@ -290,6 +295,23 @@ def init_database(db_path):
             CREATE INDEX IF NOT EXISTS idx_steam_reviews_fetched
             ON steam_metadata(reviews_fetched_at)
             """
+        )
+
+        # Schema v5: retain an explicit NoMatch marker and original timestamp
+        # for individual review retries so a later details-unavailable transition
+        # can extend only that cooldown to a fixed deadline. Existing rows default
+        # to the conservative 48-hour behavior and are never reclassified from logs.
+        _ensure_column(
+            conn,
+            "steam_fetch_retries",
+            "nomatch",
+            "INTEGER NOT NULL DEFAULT 0",
+        )
+        _ensure_column(
+            conn,
+            "steam_fetch_retries",
+            "nomatch_at",
+            "REAL",
         )
 
         conn.execute(
@@ -571,15 +593,47 @@ def steam_review_selection_counts(db_path, *, exclude_appids=()):
     return dict(row)
 
 
-def save_steam_error(db_path, appid, service, error, seconds):
-    """Defer only this app/service, preserving cached metadata and longer delays."""
+def save_steam_error(db_path, appid, service, error, seconds, *,
+                     nomatch=False, nomatch_unavailable_seconds=None):
+    """Defer only this app/service, preserving cached metadata and longer delays.
+
+    Individual NoMatch retries optionally use the longer delay when the
+    existing metadata row is unavailable. The state check and retry write are
+    serialized with details updates so the classification has one linearization
+    point. The marker and its original timestamp let a later details-unavailable
+    transition reconcile an already-persisted retry without inspecting log text
+    or sliding the deadline forward on repeated details updates.
+    """
+    nomatch = bool(nomatch and service == "reviews")
     with connect(db_path) as conn:
-        conn.execute("""INSERT INTO steam_fetch_retries VALUES (?, ?, ?, ?)
+        if nomatch and not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
+        if nomatch and nomatch_unavailable_seconds is not None:
+            row = conn.execute(
+                "SELECT state FROM steam_metadata WHERE appid = ?", (int(appid),)
+            ).fetchone()
+            if row is not None and row["state"] == "unavailable":
+                seconds = max(seconds, nomatch_unavailable_seconds)
+        now = _now().timestamp()
+        conn.execute("""INSERT INTO steam_fetch_retries
+            (appid, service, retry_after, last_error, nomatch, nomatch_at)
+            VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT(appid, service) DO UPDATE SET
               retry_after = MAX(steam_fetch_retries.retry_after, excluded.retry_after),
-              last_error = excluded.last_error
-        """, (int(appid), service, _now().timestamp() + seconds,
-              f"{type(error).__name__}: {error}"[:1000]))
+              last_error = excluded.last_error,
+              nomatch = CASE
+                WHEN excluded.retry_after >= steam_fetch_retries.retry_after
+                THEN excluded.nomatch
+                ELSE steam_fetch_retries.nomatch
+              END,
+              nomatch_at = CASE
+                WHEN excluded.retry_after >= steam_fetch_retries.retry_after
+                THEN excluded.nomatch_at
+                ELSE steam_fetch_retries.nomatch_at
+              END
+        """, (int(appid), service, now + seconds,
+              f"{type(error).__name__}: {error}"[:1000], int(bool(nomatch)),
+              now if nomatch else None))
 
 
 def save_steam_ready(db_path, metadata):
@@ -676,8 +730,12 @@ def save_steam_reviews(db_path, appid, reviews):
 
 def save_steam_unavailable(db_path, appid):
     appid = int(appid)
+    now = _now()
 
     with connect(db_path) as conn:
+        # The metadata upsert starts the write transaction. Keep the retry
+        # reconciliation in that transaction so a concurrent review retry
+        # write cannot slip between the state transition and this update.
         conn.execute(
             """
             INSERT INTO steam_metadata(appid, state, fetched_at)
@@ -688,7 +746,21 @@ def save_steam_unavailable(db_path, appid):
                 state = 'unavailable',
                 fetched_at = excluded.fetched_at
             """,
-            (appid, _now_iso()),
+            (appid, now.isoformat(timespec="seconds")),
+        )
+
+        # If the review error was persisted just before this details update,
+        # extend only its active, explicitly marked NoMatch cooldown. Expired
+        # retries and all other error classes retain their existing behavior.
+        conn.execute(
+            """
+            UPDATE steam_fetch_retries
+            SET retry_after = MAX(retry_after, nomatch_at + ?)
+            WHERE appid = ? AND service = 'reviews' AND nomatch = 1
+              AND nomatch_at IS NOT NULL AND retry_after > ?
+            """,
+            (GLOBAL_STEAM_REVIEWS_NOMATCH_COOLDOWN_SECONDS,
+             appid, now.timestamp()),
         )
 
         conn.execute(

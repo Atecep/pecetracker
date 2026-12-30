@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+
+# AppImage sets APPDIR; the fallback also supports running the AppDir directly.
+appdir=${APPDIR:-$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)}
+exec "$appdir/Pecetracker" "$@"

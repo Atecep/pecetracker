@@ -58,6 +58,17 @@ class SteamReviewRotationTests(unittest.TestCase):
         result._content = json.dumps(payload).encode()
         return result
 
+    def nomatch_error(self, eresult='42'):
+        response = self.response(payload={'response': {}}, headers={'x-eresult': eresult})
+        message = steam_reviews._response_error('Steam reviews returned an API error', response)
+        return steam_reviews.ReviewResponseError(message, response=response)
+
+    def fail_nomatch_unavailable(self, appid):
+        # Simulate the independent details lane confirming unavailability
+        # before the review error is persisted; no Store request is made here.
+        db.save_steam_unavailable(self.path, appid)
+        raise self.nomatch_error()
+
     def rows(self, table='steam_metadata'):
         with db.connect(self.path) as conn:
             return [tuple(row) for row in conn.execute(f'SELECT * FROM {table} ORDER BY appid')]
@@ -72,7 +83,7 @@ class SteamReviewRotationTests(unittest.TestCase):
         def get(*args, **kwargs):
             appid = json.loads(kwargs['params']['input_json'])['appid']
             calls.append(appid)
-            return self.response(payload={'response': {}}) if appid == 1 else self.response()
+            return self.response(payload={'response': {}}, headers={'x-eresult':'42'}) if appid == 1 else self.response()
 
         with patch.object(steam_reviews.requests, 'get', side_effect=get):
             report = self.run_batch()
@@ -89,6 +100,8 @@ class SteamReviewRotationTests(unittest.TestCase):
             retry = conn.execute("SELECT retry_after,last_error FROM steam_fetch_retries WHERE appid=1 AND service='reviews'").fetchone()
             self.assertEqual(retry['retry_after'], self.now.timestamp() + 48 * 3600)
             self.assertIn('ReviewResponseError', retry['last_error'])
+            self.assertIn('HTTP 200', retry['last_error'])
+            self.assertIn('x-eresult=42', retry['last_error'])
             self.assertEqual(conn.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
             self.assertEqual(conn.execute('PRAGMA foreign_key_check').fetchall(), [])
 
@@ -116,6 +129,164 @@ class SteamReviewRotationTests(unittest.TestCase):
         self.assertEqual((resumed['eligible'], resumed['updated'], resumed['unused_capacity']), (1, 1, 99))
         with db.connect(self.path) as conn:
             self.assertEqual(conn.execute('SELECT count(*) FROM steam_fetch_retries').fetchone()[0], 0)
+
+    def test_nomatch_long_cooldown_requires_confirmed_unavailability(self):
+        self.seed(1)
+
+        def record(error):
+            with db.connect(self.path) as conn:
+                conn.execute('DELETE FROM steam_fetch_retries')
+            report = builder._lane_report(1)
+            report['individual_errors'] = 0
+            with redirect_stdout(io.StringIO()):
+                builder._record_steam_error(
+                    self.path, 'reviews', 1, error, report, 3)
+            with db.connect(self.path) as conn:
+                row = conn.execute(
+                    'SELECT retry_after,nomatch FROM steam_fetch_retries '
+                    "WHERE appid=1 AND service='reviews'").fetchone()
+            return row['retry_after'] - self.now.timestamp(), row['nomatch']
+
+        self.assertEqual(record(self.nomatch_error()), (48 * 3600, 1))
+        with db.connect(self.path) as conn:
+            conn.execute('DELETE FROM steam_fetch_retries')
+        db.save_steam_unavailable(self.path, 1)
+        self.assertEqual(record(self.nomatch_error()), (30 * 24 * 3600, 1))
+        self.assertEqual(record(self.nomatch_error(eresult='2')), (48 * 3600, 0))
+        # A later details transition must not extend an unmarked error.
+        db.save_steam_unavailable(self.path, 1)
+        with db.connect(self.path) as conn:
+            retry = conn.execute(
+                'SELECT retry_after FROM steam_fetch_retries '
+                "WHERE appid=1 AND service='reviews'").fetchone()
+            self.assertEqual(retry['retry_after'] - self.now.timestamp(), 48 * 3600)
+
+    def test_details_unavailable_after_nomatch_extends_active_retry(self):
+        self.seed(1)
+        cache_columns = ('review_score', 'review_description', 'positive_percentage',
+                         'total_positive', 'total_negative', 'total_reviews',
+                         'reviews_fetched_at')
+        with db.connect(self.path) as conn:
+            before = tuple(conn.execute(
+                f"SELECT {','.join(cache_columns)} FROM steam_metadata WHERE appid=1"
+            ).fetchone())
+        report = builder._lane_report(1)
+        report['individual_errors'] = 0
+        with redirect_stdout(io.StringIO()):
+            builder._record_steam_error(
+                self.path, 'reviews', 1, self.nomatch_error(), report, 3)
+        with db.connect(self.path) as conn:
+            retry = conn.execute(
+                'SELECT retry_after FROM steam_fetch_retries '
+                "WHERE appid=1 AND service='reviews'").fetchone()
+            self.assertEqual(retry['retry_after'] - self.now.timestamp(), 48 * 3600)
+
+        # Details commits unavailable after the review retry was persisted.
+        db.save_steam_unavailable(self.path, 1)
+        with db.connect(self.path) as conn:
+            retry = conn.execute(
+                'SELECT retry_after FROM steam_fetch_retries '
+                "WHERE appid=1 AND service='reviews'").fetchone()
+            self.assertEqual(retry['retry_after'] - self.now.timestamp(), 30 * 24 * 3600)
+            after = tuple(conn.execute(
+                f"SELECT {','.join(cache_columns)} FROM steam_metadata WHERE appid=1"
+            ).fetchone())
+            self.assertEqual(after, before)
+            deadline = retry['retry_after']
+
+        # Repeated details updates must not slide the original 30-day deadline.
+        self.now += timedelta(days=1)
+        db.save_steam_unavailable(self.path, 1)
+        with db.connect(self.path) as conn:
+            self.assertEqual(conn.execute(
+                'SELECT retry_after FROM steam_fetch_retries '
+                "WHERE appid=1 AND service='reviews'").fetchone()['retry_after'], deadline)
+
+    def test_confirmed_nomatch_gets_30_day_cooldown_and_continues(self):
+        self.seed(2)
+        cache_columns = ('review_score', 'review_description', 'positive_percentage',
+                         'total_positive', 'total_negative', 'total_reviews',
+                         'reviews_fetched_at')
+        with db.connect(self.path) as conn:
+            before = tuple(conn.execute(
+                f"SELECT {','.join(cache_columns)} FROM steam_metadata WHERE appid=1"
+            ).fetchone())
+        calls = []
+
+        def review(appid):
+            calls.append(appid)
+            if appid == 1:
+                self.fail_nomatch_unavailable(appid)
+            return SUMMARY
+
+        with patch.object(builder.ReviewClient, 'get_summary', side_effect=review):
+            report = self.run_batch(limit=2)
+        lane = report['reviews']
+        self.assertEqual(calls, [1, 2])
+        self.assertEqual((lane['attempted'], lane['errors'], lane['individual_errors'],
+                          lane['updated']), (2, 1, 1, 1))
+        self.assertFalse(lane['deferred'])
+        with db.connect(self.path) as conn:
+            retry = conn.execute(
+                "SELECT retry_after,last_error FROM steam_fetch_retries "
+                "WHERE appid=1 AND service='reviews'").fetchone()
+            self.assertEqual(retry['retry_after'],
+                             self.now.timestamp() + 30 * 24 * 3600)
+            self.assertIn('x-eresult=42', retry['last_error'])
+            after = tuple(conn.execute(
+                f"SELECT {','.join(cache_columns)} FROM steam_metadata WHERE appid=1"
+            ).fetchone())
+            self.assertEqual(after, before)
+            self.assertEqual(conn.execute(
+                "SELECT appid FROM steam_fetch_retries WHERE service='reviews'"
+            ).fetchall()[0][0], 1)
+
+    def test_confirmed_nomatch_cooldown_persists_and_expires_after_30_days(self):
+        self.seed(1)
+        with patch.object(builder.ReviewClient, 'get_summary',
+                          side_effect=self.fail_nomatch_unavailable):
+            first = self.run_batch(limit=1)
+        self.assertEqual(first['reviews']['errors'], 1)
+        with db.connect(self.path) as conn:
+            retry = conn.execute(
+                "SELECT retry_after FROM steam_fetch_retries "
+                "WHERE appid=1 AND service='reviews'").fetchone()
+            self.assertEqual(retry['retry_after'],
+                             self.now.timestamp() + 30 * 24 * 3600)
+            # Make the row eligible again so the persisted review retry itself
+            # is what blocks selection before its 30-day deadline.
+            conn.execute("UPDATE steam_metadata SET state='ready' WHERE appid=1")
+        db.init_database(self.path)
+        cache_columns = ('review_score', 'review_description', 'positive_percentage',
+                         'total_positive', 'total_negative', 'total_reviews',
+                         'reviews_fetched_at')
+        with db.connect(self.path) as conn:
+            cached = tuple(conn.execute(
+                f"SELECT {','.join(cache_columns)} FROM steam_metadata WHERE appid=1"
+            ).fetchone())
+
+        for advance in (timedelta(0), timedelta(days=30, seconds=-1)):
+            self.now += advance
+            with patch.object(builder.ReviewClient, 'get_summary') as fetch:
+                blocked = self.run_batch(limit=1)['reviews']
+            fetch.assert_not_called()
+            self.assertEqual((blocked['attempted'], blocked['cooldown_excluded']),
+                             (0, 1))
+            with db.connect(self.path) as conn:
+                self.assertEqual(tuple(conn.execute(
+                    f"SELECT {','.join(cache_columns)} FROM steam_metadata WHERE appid=1"
+                ).fetchone()), cached)
+
+        self.now += timedelta(seconds=1)
+        with patch.object(builder.ReviewClient, 'get_summary', return_value=SUMMARY) as fetch:
+            resumed = self.run_batch(limit=1)['reviews']
+        self.assertEqual((fetch.call_count, resumed['updated']), (1, 1))
+        with db.connect(self.path) as conn:
+            self.assertEqual(conn.execute(
+                "SELECT count(*) FROM steam_fetch_retries").fetchone()[0], 0)
+            self.assertEqual(conn.execute(
+                "SELECT reviews_fetched_at FROM steam_metadata WHERE appid=1"
+            ).fetchone()[0], self.now.isoformat(timespec='seconds'))
 
     def test_valid_oldest_summaries_fill_100_slots_then_rotate_without_repeats(self):
         self.seed(130)

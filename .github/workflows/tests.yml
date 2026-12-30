@@ -26,3 +26,51 @@ jobs:
       - run: python -m pip install -r requirements-build.txt
       - name: Run offline tests with isolated user data
         run: python -B tests/run_tests.py
+
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            build_command: bash ./build_linux.sh
+            artifact_name: Pecetracker-Linux-x86_64.AppImage
+            artifact_path: dist/Pecetracker-Linux-x86_64.AppImage
+          - os: windows-latest
+            build_command: pwsh -File ./build_windows.ps1
+            artifact_name: Pecetracker-Windows-x86_64.exe
+            artifact_path: dist-windows/Pecetracker-Windows-x86_64.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+          cache: pip
+          cache-dependency-path: requirements-build.txt
+      - run: python -m pip install -r requirements-build.txt
+      - name: Prepare AppImage tool
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          tool_dir="$RUNNER_TEMP/appimagetool"
+          mkdir -p "$tool_dir"
+          curl -fL --retry 3 \
+            -o "$RUNNER_TEMP/appimagetool-x86_64.AppImage" \
+            https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "$RUNNER_TEMP/appimagetool-x86_64.AppImage"
+          (
+            cd "$tool_dir"
+            "$RUNNER_TEMP/appimagetool-x86_64.AppImage" --appimage-extract >/dev/null
+          )
+          echo "APPIMAGETOOL=$tool_dir/squashfs-root/AppRun" >> "$GITHUB_ENV"
+      - name: Build standalone artifact
+        run: ${{ matrix.build_command }}
+      - name: Upload standalone artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: ${{ matrix.artifact_path }}
+          if-no-files-found: error

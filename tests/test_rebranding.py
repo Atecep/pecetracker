@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class IdentityTests(unittest.TestCase):
     def test_identity_and_archive_names_keep_current_version(self):
         self.assertEqual(version.APP_NAME, 'Pecetracker')
+        self.assertEqual(version.APP_VERSION, '1.7.0')
         self.assertEqual(version.APP_TAGLINE, 'Your Steam Library, Tamed.')
         self.assertEqual(version.APP_DESCRIPTION, 'A Steam library and backlog manager.')
         self.assertEqual(version.GITHUB_URL, 'https://github.com/Atecep/pecetracker')
@@ -60,17 +61,74 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(bootstrap.GLOBAL_BOOTSTRAP_LAST_ATTEMPT_KEY,'global_metadata_bootstrap_v1_last_attempt')
 
     def test_specs_build_new_executables_and_keep_review_and_platform_dependencies(self):
-        for filename,console in (('Pecetracker.spec',True),('Pecetracker.windows.spec',False)):
-            analysis=Mock(return_value=SimpleNamespace(pure=[],scripts=[],binaries=[],datas=[]))
+        for filename,console,onefile in (
+            ('Pecetracker.spec',True,False),
+            ('Pecetracker.windows.spec',False,True),
+        ):
+            binaries=[Mock(name='binary')];datas=[Mock(name='data')]
+            analysis=Mock(return_value=SimpleNamespace(pure=[],scripts=[],binaries=binaries,datas=datas))
             exe=Mock();collect=Mock()
             with self.subTest(filename=filename), patch('PyInstaller.utils.hooks.collect_data_files',return_value=[]), patch('PyInstaller.utils.hooks.collect_submodules',return_value=[]), patch('PyInstaller.utils.hooks.copy_metadata',return_value=[]):
                 runpy.run_path(str(ROOT/filename),init_globals={'Analysis':analysis,'PYZ':Mock(),'EXE':exe,'COLLECT':collect})
             self.assertEqual(exe.call_args.kwargs['name'],'Pecetracker')
-            self.assertEqual(collect.call_args.kwargs['name'],'Pecetracker')
             self.assertEqual(exe.call_args.kwargs['console'],console)
+            self.assertEqual(exe.call_args.kwargs['exclude_binaries'],not onefile)
+            if onefile:
+                collect.assert_not_called()
+                self.assertIs(exe.call_args.args[2],binaries)
+                self.assertIs(exe.call_args.args[3],datas)
+                self.assertEqual(exe.call_args.kwargs['icon'],'assets/pecetracker.ico')
+            else:
+                self.assertEqual(collect.call_args.kwargs['name'],'Pecetracker')
             self.assertIn('steam_reviews',analysis.call_args.kwargs['hiddenimports'])
             self.assertIn('protondb_service',analysis.call_args.kwargs['hiddenimports'])
             self.assertIn(('app.py','.'),analysis.call_args.kwargs['datas'])
+            self.assertIn(('LICENSE','.'),analysis.call_args.kwargs['datas'])
+
+    def test_single_file_artifact_scripts_and_appimage_resources(self):
+        linux=(ROOT/'build_linux.sh').read_text()
+        windows=(ROOT/'build_windows.ps1').read_text()
+        self.assertIn('Pecetracker-Linux-x86_64.AppImage',linux)
+        self.assertIn('Pecetracker-Windows-x86_64.exe',windows)
+        self.assertNotIn('tar -cJf',linux)
+        self.assertNotIn('Compress-Archive',windows)
+        workflow=(ROOT/'.github/workflows/tests.yml').read_text()
+        self.assertIn('Pecetracker-Linux-x86_64.AppImage',workflow)
+        self.assertIn('Pecetracker-Windows-x86_64.exe',workflow)
+        self.assertIn('actions/upload-artifact@v4',workflow)
+        for relative in (
+            'packaging/AppRun','packaging/Pecetracker.desktop',
+            'assets/pecetracker.png','assets/pecetracker.ico',
+        ):
+            self.assertTrue((ROOT/relative).is_file(),relative)
+        desktop=(ROOT/'packaging/Pecetracker.desktop').read_text()
+        self.assertIn('Exec=Pecetracker',desktop)
+        self.assertIn('Icon=pecetracker',desktop)
+
+    def test_release_build_workflow_is_manual_pinned_and_artifact_only(self):
+        workflow = (ROOT / '.github/workflows/release-build.yml').read_text()
+        self.assertIn('on:\n  workflow_dispatch:', workflow)
+        self.assertNotIn('  push:', workflow)
+        self.assertNotIn('  pull_request:', workflow)
+        self.assertNotIn('schedule:', workflow)
+        self.assertIn('default: "1.7.0"', workflow)
+        self.assertIn('runs-on: ubuntu-22.04', workflow)
+        self.assertIn('os: windows-2022', workflow)
+        self.assertIn('runs-on: ${{ matrix.os }}', workflow)
+        self.assertIn('bash ./build_linux.sh', workflow)
+        self.assertIn('pwsh -File ./build_windows.ps1', workflow)
+        self.assertIn('python -B tests/run_tests.py', workflow)
+        self.assertIn('Pecetracker-Linux-x86_64.AppImage.sha256', workflow)
+        self.assertIn('Pecetracker-Windows-x86_64.exe.sha256', workflow)
+        self.assertIn('appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage', workflow)
+        self.assertIn('ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0', workflow)
+        self.assertIn('type2-runtime/releases/download/20251108/runtime-x86_64', workflow)
+        self.assertIn('2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d', workflow)
+        self.assertIn('actions/upload-artifact@v4', workflow)
+        self.assertIn('permissions:\n  contents: read', workflow)
+        self.assertNotIn('gh release', workflow)
+        self.assertNotIn('git push', workflow)
+        self.assertNotIn('contents: write', workflow)
 
     def test_workflow_keeps_dynamic_repository_and_existing_publication_contract(self):
         workflow=(ROOT/'.github/workflows/update-global-metadata.yml').read_text()
@@ -84,7 +142,7 @@ class IdentityTests(unittest.TestCase):
 
 class UpdateCompatibilityTests(unittest.TestCase):
     def test_new_release_url_and_same_version_semantics(self):
-        for tag,expected in (('v1.7.0',True),(f'v{version.APP_VERSION}',False),('v1.5.0',False),('global-db',False)):
+        for tag,expected in (('v1.8.0',True),(f'v{version.APP_VERSION}',False),('v1.5.0',False),('global-db',False)):
             payload={'tag_name':tag,'html_url':version.GITHUB_RELEASES_URL+'/tag/'+tag}
             with self.subTest(tag=tag), patch.object(update_checker,'urlopen',return_value=io.BytesIO(json.dumps(payload).encode())) as fetch:
                 result=update_checker.check_for_updates()
@@ -95,12 +153,12 @@ class UpdateCompatibilityTests(unittest.TestCase):
             if expected:self.assertEqual(result.release_url,payload['html_url'])
 
     def test_legacy_repository_override_can_receive_canonical_redirected_payload(self):
-        payload={'tag_name':'v1.7.0','html_url':version.GITHUB_RELEASES_URL+'/tag/v1.7.0'}
+        payload={'tag_name':'v1.8.0','html_url':version.GITHUB_RELEASES_URL+'/tag/v1.8.0'}
         with patch.object(update_checker,'urlopen',return_value=io.BytesIO(json.dumps(payload).encode())) as fetch:
             result=update_checker.check_for_updates(repository='Atecep/steam-library-tracker',current_version='1.5.0')
         self.assertIn('/Atecep/steam-library-tracker/',fetch.call_args.args[0].full_url)
         self.assertEqual(result.current_version,'1.5.0')
-        self.assertEqual(result.latest_version,'1.7.0')
+        self.assertEqual(result.latest_version,'1.8.0')
         self.assertEqual(result.release_url,payload['html_url'])
 
     def test_existing_branded_instance_is_reopened_by_identity_without_renaming_state(self):

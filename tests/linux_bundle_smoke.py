@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import signal
 import subprocess
 import sys
 import tempfile
@@ -20,6 +21,16 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from linux_browser_smoke import Browser
 from version import APP_NAME, APP_TAGLINE
+
+
+async def close_browser(ws):
+    import websockets
+    try:
+        async with websockets.connect(ws) as connection:
+            await connection.send(json.dumps({'id':1,'method':'Browser.close','params':{}}))
+    except Exception:
+        # The process-group fallback below handles an already-closed browser.
+        pass
 
 
 async def render(ws, url, output):
@@ -37,6 +48,39 @@ async def render(ws, url, output):
         if await browser.evaluate("Boolean(document.querySelector('[data-testid=stException]'))"):
             raise RuntimeError('Frozen application rendered an exception')
         await browser.screenshot(output/'frozen-onboarding.png')
+
+
+def stop_process(process, process_group=False):
+    if process is None:
+        return
+    if process_group:
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    else:
+        try:
+            process.terminate()
+        except ProcessLookupError:
+            pass
+    try:
+        process.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        if process_group:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        else:
+            process.kill()
+        process.wait(timeout=5)
+    if process_group:
+        # Chromium's main process can exit before its children. The profile is
+        # disposable, so finish the whole group before deleting it.
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
 
 
 def main():
@@ -58,7 +102,13 @@ def main():
         lock=data/'instance.lock';lock.write_text('{"pid":0,"protocol":2}')
         inode=lock.stat().st_ino
         before={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in (data/'library.db',config)}
-        env=dict(os.environ,HOME=str(scratch),USERPROFILE=str(scratch),XDG_DATA_HOME=str(scratch),XDG_CONFIG_HOME=str(scratch),LOCALAPPDATA=str(scratch),PYTHONDONTWRITEBYTECODE='1',BROWSER='/bin/true',HTTP_PROXY='http://127.0.0.1:9',HTTPS_PROXY='http://127.0.0.1:9',ALL_PROXY='http://127.0.0.1:9',NO_PROXY='127.0.0.1,localhost')
+        # Streamlit calls xdg-open directly on Linux and ignores BROWSER.
+        # Keep that automatic browser launch isolated from the real desktop.
+        bin_dir=scratch/'bin';bin_dir.mkdir()
+        xdg_open=bin_dir/'xdg-open'
+        xdg_open.write_text('#!/bin/sh\nexit 0\n')
+        xdg_open.chmod(0o755)
+        env=dict(os.environ,HOME=str(scratch),USERPROFILE=str(scratch),XDG_DATA_HOME=str(scratch),XDG_CONFIG_HOME=str(scratch),LOCALAPPDATA=str(scratch),PATH=str(bin_dir)+os.pathsep+os.environ.get('PATH',''),PYTHONDONTWRITEBYTECODE='1',BROWSER='/bin/true',HTTP_PROXY='http://127.0.0.1:9',HTTPS_PROXY='http://127.0.0.1:9',ALL_PROXY='http://127.0.0.1:9',NO_PROXY='127.0.0.1,localhost')
         with (args.output/'frozen.log').open('w') as log,(args.output/'browser.log').open('w') as browser_log:
             app=subprocess.Popen([str(executable)],env=env,stdout=log,stderr=subprocess.STDOUT)
             browser=None
@@ -83,7 +133,7 @@ def main():
                 if second.returncode or app.poll() is not None:raise RuntimeError('Second launch did not reopen the existing owner')
                 if json.loads(state_path.read_text())['instance_token']!=state['instance_token']:raise RuntimeError('Second launch changed ownership')
                 profile=scratch/'browser-profile'
-                browser=subprocess.Popen([str(args.browser),'--disable-vivaldi','--headless=new','--disable-gpu','--no-first-run','--disable-background-networking','--disable-component-update','--disable-extensions','--no-default-browser-check','--remote-debugging-port=0','--user-data-dir='+str(profile),'about:blank'],env=env,stdout=browser_log,stderr=subprocess.STDOUT)
+                browser=subprocess.Popen([str(args.browser),'--disable-vivaldi','--headless=new','--disable-gpu','--no-first-run','--disable-background-networking','--disable-component-update','--disable-extensions','--disable-crash-reporter','--disable-breakpad','--no-default-browser-check','--remote-debugging-port=0','--user-data-dir='+str(profile),'about:blank'],env=env,stdout=browser_log,stderr=subprocess.STDOUT,start_new_session=True)
                 active=profile/'DevToolsActivePort'
                 for _ in range(100):
                     if browser.poll() is not None:raise RuntimeError('Browser exited; see browser.log')
@@ -92,8 +142,13 @@ def main():
                 else:raise RuntimeError('Browser DevTools unavailable')
                 port=active.read_text().splitlines()[0]
                 with urlopen(f'http://127.0.0.1:{port}/json/list',timeout=2) as response:targets=json.load(response)
+                with urlopen(f'http://127.0.0.1:{port}/json/version',timeout=2) as response:browser_ws=json.load(response)['webSocketDebuggerUrl']
                 target=next(t for t in targets if t['type']=='page')
-                asyncio.run(render(target['webSocketDebuggerUrl'],url,args.output))
+                try:
+                    asyncio.run(render(target['webSocketDebuggerUrl'],url,args.output))
+                finally:
+                    asyncio.run(close_browser(browser_ws))
+                    time.sleep(.5)
                 after={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in (data/'library.db',config)}
                 if after!=before:raise RuntimeError('Onboarding changed existing SQLite/config fixture')
                 with sqlite3.connect(data/'library.db') as connection:
@@ -101,11 +156,8 @@ def main():
                 if (scratch/'Pecetracker').exists():raise RuntimeError('A second data directory was created')
                 print('Frozen Linux smoke passed: Pecetracker title/tagline, legacy data unchanged, manual ID, native lock and second launch',flush=True)
             finally:
-                for process in (browser,app):
-                    if process is not None:
-                        process.terminate()
-                        try:process.wait(timeout=10)
-                        except subprocess.TimeoutExpired:process.kill();process.wait(timeout=5)
+                stop_process(browser,process_group=True)
+                stop_process(app)
 
 
 if __name__=='__main__':

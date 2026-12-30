@@ -150,10 +150,16 @@ reliably. Isolated failures no longer create these service-wide cooldowns.
 An invalid summary/other app-specific acquisition failure records a
 per-app, per-service retry in `steam_fetch_retries` and continues with other apps.
 For reviews, these individual errors (including HTTP 401/403/404 without service
-backoff) persist a 48-hour cooldown in SQLite. The AppID is excluded from review
-selection until that deadline, then becomes eligible again; Store details for
-that AppID remain independent. This does not replace the service-wide policy
-for HTTP 429, explicit `Retry-After`, or consecutive transport/5xx failures.
+backoff) persist a 48-hour cooldown in SQLite. The exception is an explicit
+`x-eresult: 42` (NoMatch) response when the existing `steam_metadata` row already
+has `state='unavailable'`: that AppID receives a 30-day review cooldown instead.
+The retry write checks the stored state without another appdetails request. If
+details commits `unavailable` just after a NoMatch retry was saved, the active,
+explicitly marked NoMatch retry is extended to 30 days; other errors and
+unconfirmed unavailability retain 48 hours. The AppID is excluded from review
+selection until the applicable deadline, then becomes eligible again; Store
+details for that AppID remain independent. This does not replace the service-wide
+policy for HTTP 429, explicit `Retry-After`, or consecutive transport/5xx failures.
 Isolated transport/5xx errors retain their existing shorter per-app backoff.
 Repeated invalid responses and HTTP 401/403 are acquisition failures too: their
 count never makes otherwise valid progress unpublishable. Each app's reviews

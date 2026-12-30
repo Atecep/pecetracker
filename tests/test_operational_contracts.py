@@ -13,6 +13,12 @@ from unittest.mock import MagicMock, patch
 import app_logging
 import database as db
 import steam_cache
+from constants import (
+    STATUS_BACKLOG,
+    STATUS_FINISHED,
+    STATUS_PLAYING,
+    STATUS_UNPLAYED,
+)
 from ui import account
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'global_metadata'))
 import global_database as gd
@@ -49,13 +55,23 @@ class OperationalContractTests(unittest.TestCase):
             with redirect_stdout(output):coverage.main()
         self.assertIn('Total games:             10',output.getvalue())
 
-    def test_backup_contains_personal_edits_only_and_does_not_modify_manual_ids(self):
-        db.save_game_data(1,'playing','private notes')
+    def test_backup_contains_full_library_and_does_not_modify_manual_ids(self):
+        db.save_game_data(1,STATUS_PLAYING,'private notes')
+        db.save_game_data(99,STATUS_FINISHED,'not in current library')
         db.save_hltb_metadata(1,'Fixture','matched',hltb_id=99,match_confidence='manual')
+        library_games=[
+            {'appid':1,'playtime_forever':60},
+            {'appid':2,'playtime_forever':0},
+            {'appid':3,'playtime_forever':120},
+        ]
         ui=MagicMock();ui.tabs.return_value=[MagicMock(),MagicMock()];ui.button.return_value=False
-        with patch.object(account,'st',ui):account.render_backup_restore()
+        with patch.object(account,'st',ui):account.render_backup_restore(library_games)
         exported=json.loads(ui.download_button.call_args.kwargs['data'])
-        self.assertEqual(exported['games'],[{'appid':1,'status':'playing','notes':'private notes'}])
+        self.assertEqual(exported['games'],[
+            {'appid':1,'status':STATUS_PLAYING,'notes':'private notes'},
+            {'appid':2,'status':STATUS_UNPLAYED,'notes':''},
+            {'appid':3,'status':STATUS_BACKLOG,'notes':''},
+        ])
         self.assertEqual(db.get_hltb_metadata(1)['hltb_id'],99)
         self.assertNotIn('steam_api_key',exported)
 

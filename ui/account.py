@@ -3,7 +3,11 @@ from datetime import datetime
 
 import streamlit as st
 
-from constants import STATUSES
+from constants import (
+    STATUS_BACKLOG,
+    STATUSES,
+    STATUS_UNPLAYED,
+)
 from database import (
     get_all_game_data,
     import_game_data,
@@ -51,8 +55,8 @@ def clear_steam_menu():
     st.session_state.open_steam_account_dialog = False
     st.session_state.steam_menu_view = "account"
 
-def render_backup_restore():
-    """Show backup and restore options in the account menu."""
+def render_backup_restore(library_games=None):
+    """Show backup and restore options for the current Steam library."""
 
     backup_tab, restore_tab = st.tabs(
         ["📦 Backup", "📥 Restore"]
@@ -65,55 +69,90 @@ def render_backup_restore():
     with backup_tab:
 
         st.caption(
-            "Save the statuses and notes you changed in the app."
+            "Save the current library with statuses and notes."
         )
 
         current_saved_data = get_all_game_data()
+        backup_games = None
 
-        backup_games = []
+        if library_games is None:
+            st.error(
+                "Could not load the Steam library for backup. "
+                "Try refreshing the library again."
+            )
+        else:
+            backup_games = []
 
-        for appid, game_data in current_saved_data.items():
+            for game in library_games:
+                if not isinstance(game, dict):
+                    continue
 
-            backup_games.append(
-                {
-                    "appid": appid,
-                    "status": game_data["status"],
-                    "notes": game_data["notes"],
-                }
+                try:
+                    appid = int(game["appid"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+
+                playtime_minutes = game.get(
+                    "playtime_forever",
+                    0
+                )
+                default_status = (
+                    STATUS_UNPLAYED
+                    if playtime_minutes == 0
+                    else STATUS_BACKLOG
+                )
+                game_saved_data = current_saved_data.get(
+                    appid,
+                    {}
+                )
+
+                backup_games.append(
+                    {
+                        "appid": appid,
+                        "status": game_saved_data.get(
+                            "status",
+                            default_status
+                        ) or default_status,
+                        "notes": game_saved_data.get(
+                            "notes",
+                            ""
+                        ) or "",
+                    }
+                )
+
+        if backup_games is not None:
+            backup_data = {
+                "version": 1,
+                "created_at": datetime.now().isoformat(
+                    timespec="seconds"
+                ),
+                "games": backup_games,
+            }
+
+            backup_json = json.dumps(
+                backup_data,
+                indent=4,
+                ensure_ascii=False
             )
 
-        backup_data = {
-            "version": 1,
-            "created_at": datetime.now().isoformat(
-                timespec="seconds"
-            ),
-            "games": backup_games,
-        }
+            backup_filename = (
+                "steamtracker_backup_"
+                + datetime.now().strftime("%Y-%m-%d")
+                + ".json"
+            )
 
-        backup_json = json.dumps(
-            backup_data,
-            indent=4,
-            ensure_ascii=False
-        )
+            st.download_button(
+                label="📦 Export backup",
+                data=backup_json,
+                file_name=backup_filename,
+                mime="application/json",
+                width="stretch",
+                key="account_export_backup"
+            )
 
-        backup_filename = (
-            "steamtracker_backup_"
-            + datetime.now().strftime("%Y-%m-%d")
-            + ".json"
-        )
-
-        st.download_button(
-            label="📦 Export backup",
-            data=backup_json,
-            file_name=backup_filename,
-            mime="application/json",
-            width="stretch",
-            key="account_export_backup"
-        )
-
-        st.caption(
-            f"{len(backup_games)} games included in the backup."
-        )
+            st.caption(
+                f"{len(backup_games)} games included in the backup."
+            )
 
     # -----------------------------------------------------
     # Restore
@@ -368,7 +407,15 @@ def show_steam_account(
             "#### 💾 Backup and restore"
         )
 
-        render_backup_restore()
+        try:
+            library_games = load_games(
+                steam_api_key,
+                steam_id
+            )
+        except Exception:
+            library_games = None
+
+        render_backup_restore(library_games)
 
     # =====================================================
     # CHANGE SETTINGS

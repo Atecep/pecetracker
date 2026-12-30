@@ -50,44 +50,42 @@ Pre-built versions are distributed through [GitHub Releases](https://github.com/
 The latest published release is 1.6.0 (2026-10-23). The names below describe
 current Pecetracker builds; historical releases retain their original
 SteamLibraryTracker archive/executable names. The source tree is currently
-developing 1.6.1, which has not yet been tagged or published.
+developing 1.7.0, which has not yet been tagged or published.
 
 ### Windows
 
-1. Download the Windows `.zip` release.
-2. Extract the archive.
-3. Run:
+1. Download `Pecetracker-Windows-x86_64.exe`.
+2. Run the executable directly; no extraction or installer is needed.
 
 ```text
-Pecetracker.exe
+Pecetracker-Windows-x86_64.exe
 ```
 
-No Python installation is required.
+No Python installation is required. To update, replace this executable;
+settings, notes, backups and the library database remain in
+`%LOCALAPPDATA%\SteamLibraryTracker\`.
 
 ### Linux
 
-1. Download the Linux `.tar.xz` release.
-2. Extract it:
+1. Download `Pecetracker-Linux-x86_64.AppImage`.
+2. If execution permission is missing, make it executable:
 
 ```bash
-tar -xf Pecetracker-v1.6.0-linux-x86_64.tar.xz
-cd Pecetracker
+chmod +x Pecetracker-Linux-x86_64.AppImage
 ```
 
-3. Enter the extracted directory and run:
+3. Run it directly:
 
 ```bash
-./Pecetracker
+./Pecetracker-Linux-x86_64.AppImage
 ```
 
-If execution permission is missing:
-
-```bash
-chmod +x Pecetracker
-./Pecetracker
-```
-
-No Python installation is required.
+No Python installation is required. The AppImage contains the application and
+its bundled dependencies. Some Linux systems require FUSE to mount AppImages;
+use your system's AppImage/FUSE support if direct execution is unavailable.
+To update, replace the AppImage; settings, notes, backups and the library
+database remain in `~/.local/share/SteamLibraryTracker/` (or the existing
+`$XDG_DATA_HOME/SteamLibraryTracker` location).
 
 ## First launch
 
@@ -162,7 +160,7 @@ Your local database contains personal game statuses and notes together with cach
 
 ## Backup and restore
 
-The in-app JSON backup exports the personal statuses and notes you saved. Restore merges those entries into the local database.
+The in-app JSON backup exports every game in the current Steam library with its status and notes. Games without personal edits are included using the default status based on playtime. Restore merges those entries into the local database.
 
 It is not a complete database backup: settings, API keys, cached metadata and manually assigned HowLongToBeat IDs are excluded. To retain manual HLTB assignments when moving computers, close Pecetracker normally and copy the application data directory, keeping any SQLite sidecar files together with `library.db`. Treat `config.json` and its backup as private because they contain your API key.
 

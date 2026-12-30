@@ -70,6 +70,7 @@ a = Analysis(
     datas=[
         ("app.py", "."),
         (".streamlit/config.toml", ".streamlit"),
+        ("LICENSE", "."),
         *streamlit_datas,
         *streamlit_metadata,
         *altair_datas,
@@ -93,8 +94,10 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz,
     a.scripts,
+    a.binaries,
+    a.datas,
     [],
-    exclude_binaries=True,
+    exclude_binaries=False,
     name=APP_NAME,
     debug=False,
     bootloader_ignore_signals=False,
@@ -102,14 +105,5 @@ exe = EXE(
     upx=False,
     console=False,
     disable_windowed_traceback=False,
-)
-
-coll = COLLECT(
-    exe,
-    a.binaries,
-    a.datas,
-    strip=False,
-    upx=False,
-    upx_exclude=[],
-    name=APP_NAME,
+    icon="assets/pecetracker.ico",
 )

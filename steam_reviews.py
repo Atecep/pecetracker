@@ -7,6 +7,7 @@ The personal Steam Web API key is deliberately never passed to this service.
 """
 import json
 import math
+import re
 import threading
 import time
 from email.utils import parsedate_to_datetime
@@ -17,6 +18,39 @@ from version import USER_AGENT
 
 REVIEWS_URL = "https://api.steampowered.com/IUserReviewsService/GetAppReviews/v1/"
 ANONYMOUS_INTERVAL_SECONDS = 10.0
+_RESPONSE_BODY_LIMIT = 500
+_SENSITIVE_VALUE = re.compile(
+    r"(?i)([\"']?\b(?:key|api_key|access_token)\b[\"']?\s*[:=]\s*[\"']?)[^\"'\s,&]+"
+)
+_AUTHORIZATION_VALUE = re.compile(r"(?i)(authorization\s*:\s*)[^\r\n]+")
+
+
+def _response_body_excerpt(response):
+    """Return a bounded body excerpt with credential-like values redacted."""
+    try:
+        body = response.text
+    except Exception:
+        return "<unavailable>"
+    if not isinstance(body, str):
+        return "<unavailable>"
+    body = _SENSITIVE_VALUE.sub(r"\1<redacted>", body)
+    body = _AUTHORIZATION_VALUE.sub(r"\1<redacted>", body)
+    return body[:_RESPONSE_BODY_LIMIT]
+
+
+def _response_error(message, response):
+    """Add safe HTTP context without logging request URLs or credentials."""
+    status = getattr(response, "status_code", None)
+    if not isinstance(status, int):
+        status = None
+    headers = getattr(response, "headers", {}) or {}
+    details = [f"HTTP {status}" if status is not None else "HTTP status unavailable"]
+    for name in ("x-eresult", "Retry-After", "Content-Type"):
+        value = headers.get(name)
+        if isinstance(value, (str, int, float)):
+            details.append(f"{name}={value}")
+    details.append(f"body={_response_body_excerpt(response)!r}")
+    return f"{message} ({'; '.join(details)})"
 
 
 def retry_delay(error):
@@ -115,17 +149,30 @@ class ReviewClient:
                     headers={"User-Agent": USER_AGENT},
                     timeout=15,
                 )
-                response.raise_for_status()
+                try:
+                    response.raise_for_status()
+                except requests.HTTPError as error:
+                    # Do not retain the original URL in the message: it can
+                    # contain credentials if a caller adds them later.
+                    error.args = (_response_error("Steam reviews HTTP error", response),)
+                    raise
                 if response.headers.get("x-eresult", "1") != "1":
-                    raise ReviewResponseError("Steam reviews returned an API error.", response=response)
+                    raise ReviewResponseError(
+                        _response_error("Steam reviews returned an API error", response),
+                        response=response,
+                    )
                 try:
                     payload = response.json()
                 except ValueError as error:
-                    raise ReviewResponseError("Steam reviews returned invalid JSON.", response=response) from error
+                    raise ReviewResponseError(
+                        _response_error("Steam reviews returned invalid JSON", response),
+                        response=response,
+                    ) from error
                 try:
                     return parse_summary(payload)
                 except ReviewResponseError as error:
                     error.response = response
+                    error.args = (_response_error(str(error), response),)
                     raise
             except requests.RequestException as error:
                 stop_on_error = (self.circuit_on_transient if is_transient_failure(error)
@@ -133,6 +180,20 @@ class ReviewClient:
                 if is_service_failure(error) or stop_on_error:
                     self._retry_at = time.monotonic() + retry_delay(error)
                 raise
+
+
+def is_nomatch_error(error):
+    """Return whether an error carries Valve's explicit NoMatch result."""
+    response = getattr(error, "response", None)
+    headers = getattr(response, "headers", {}) or {}
+    try:
+        items = headers.items()
+    except AttributeError:
+        return False
+    for name, value in items:
+        if str(name).lower() == "x-eresult":
+            return str(value).strip() == "42"
+    return False
 
 
 def is_service_failure(error):
